@@ -78,7 +78,9 @@ public final class FastTileMatcher {
             DispatchQueue.concurrentPerform(iterations: chunks) { ch in
                 let startTile = ch * chunk
                 let endTile = min(n, startTile + chunk)
-                
+                // With fewer tiles than cores the trailing chunks are empty (start can exceed n).
+                guard startTile < endTile else { return }
+
                 var localResults = [[FastMatchResult]](repeating: [], count: endTile - startTile)
                 
                 for t in startTile..<endTile {
