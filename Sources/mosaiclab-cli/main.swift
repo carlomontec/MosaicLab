@@ -21,7 +21,7 @@ func printUsage() {
       --quadtree-depth <N>   Max quadtree subdivision depth 1 - 5 (default: 3)
       --quadtree-thresh <f>  Quadtree detail sensitivity threshold 0.02 - 0.50 (default: 0.15)
       --quadtree-balance <b> Enforce 2:1 balanced transitions true|false (default: true)
-      --quadtree-algo <a>    Segmentation algorithm: julia | color | variance | whole (default: julia)
+      --quadtree-algo <a>    Segmentation algorithm: adaptive | julia | color | variance | whole (default: julia)
       --quadtree-min-tile <N> Smallest tile dimension in pixels (default: 16)
       --quadtree-mode <m>    Detail mode for variance: edge | balanced | texture (default: balanced)
       --max-reuse <N>        Maximum times any photo can be reused (default: 0 = unlimited)
@@ -93,6 +93,7 @@ func main() async {
         case "color", "colorrange", "rgb": return .colorRange
         case "variance", "hybrid": return .variance
         case "whole", "wholecanvas", "canvas": return .wholeCanvas
+        case "adaptive", "error", "auto": return .adaptive
         default: return .juliaRange
         }
     }()
@@ -146,6 +147,7 @@ func main() async {
             case .colorRange: return "RGB Color Range"
             case .variance: return "Variance / Hybrid"
             case .wholeCanvas: return "Whole Canvas Quadtree"
+            case .adaptive: return "Adaptive (Error-Driven)"
             default: return "Julia Range (max - min)"
             }
         }()

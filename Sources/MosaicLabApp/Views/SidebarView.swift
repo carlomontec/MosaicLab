@@ -114,6 +114,7 @@ public struct SidebarView: View {
                                         }
                                     }
                                 )) {
+                                    Text("Adaptive (Error-Driven)").tag("adaptive")
                                     Text("Julia Range (max - min)").tag("juliaRange")
                                     Text("Whole Canvas Quadtree").tag("wholeCanvas")
                                     Text("RGB Color Range").tag("colorRange")
@@ -121,7 +122,7 @@ public struct SidebarView: View {
                                 }
                                 .pickerStyle(.menu)
                                 .disabled(viewModel.isRunning)
-                                .help("Julia Range: strict (max - min) contrast, ideal for fine details like eyes and lips. Whole Canvas: starts with 1 root tile covering the full image. RGB Color: includes chromatic edges. Variance: classic standard deviation.")
+                                .help("Adaptive: splits wherever it removes the most color error, up to a tile budget set by Detail Sensitivity, so flat areas stay coarse and the tile count is predictable. Julia Range: strict (max - min) contrast, ideal for fine details like eyes and lips. Whole Canvas: starts with 1 root tile covering the full image. RGB Color: includes chromatic edges. Variance: classic standard deviation.")
                             }
                             
                             VStack(alignment: .leading, spacing: 4) {

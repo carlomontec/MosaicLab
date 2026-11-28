@@ -132,7 +132,7 @@ public final class MosaicViewModel: ObservableObject {
             if quadtreeDetailAlpha != oldValue && shapeType == .quadtree { prepareTiles() }
         }
     }
-    @Published public var quadtreeAlgorithm: String = "juliaRange" {
+    @Published public var quadtreeAlgorithm: String = "adaptive" {
         didSet {
             guard !isLoadingProject else { return }
             if quadtreeAlgorithm != oldValue && shapeType == .quadtree { prepareTiles() }
@@ -439,6 +439,7 @@ public final class MosaicViewModel: ObservableObject {
             case "colorRange": return .colorRange
             case "variance": return .variance
             case "wholeCanvas": return .wholeCanvas
+            case "adaptive": return .adaptive
             default: return .juliaRange
             }
         }()
@@ -1571,6 +1572,7 @@ public final class MosaicViewModel: ObservableObject {
                     case "colorRange": return .colorRange
                     case "variance": return .variance
                     case "wholeCanvas": return .wholeCanvas
+            case "adaptive": return .adaptive
                     default: return .juliaRange
                     }
                 }()
