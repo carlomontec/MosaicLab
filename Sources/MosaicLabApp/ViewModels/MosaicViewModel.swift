@@ -715,6 +715,9 @@ public final class MosaicViewModel: ObservableObject {
         self.statusMessage = "Matching photos..."
 
         let items = self.candidateItems
+        // Candidates are cropped to the tile shape, so cached thumbnails are keyed by it too.
+        let tileAspect = engine.tileAspect
+        let cacheVariant = engine.candidateCacheVariant
 
         matchingTask = Task.detached(priority: .userInitiated) { [weak self, engine, items] in
             let total = items.count
@@ -774,7 +777,7 @@ public final class MosaicViewModel: ObservableObject {
                 
                 // 2. Query SourceCandidateCache in a single batch call upfront
                 let batchQuery = currentChunkMeta.map { (id: $0.item.id, modTime: $0.modTime, fileSize: $0.fileSize) }
-                let cachedHits = SourceCandidateCache.shared.getBatch(items: batchQuery)
+                let cachedHits = SourceCandidateCache.shared.getBatch(items: batchQuery, variant: cacheVariant)
                 
                 var chunkCandidates: [SourceImageCandidate] = []
                 chunkCandidates.reserveCapacity(currentChunk.count)
@@ -804,9 +807,9 @@ public final class MosaicViewModel: ObservableObject {
                                 let item = miss.item
                                 let thumbData: Data?
                                 if item.sourceProviderID == "apple-photos" {
-                                    thumbData = try? await ApplePhotosSource.shared.loadCandidateThumbnail(for: item)
+                                    thumbData = try? await ApplePhotosSource.shared.loadCandidateThumbnail(for: item, tileAspect: tileAspect)
                                 } else if let url = item.originalURL {
-                                    thumbData = loader.loadThumbnail(from: url, targetSize: 16)
+                                    thumbData = loader.loadThumbnail(from: url, targetSize: 16, tileAspect: tileAspect)
                                 } else {
                                     thumbData = nil
                                 }
@@ -830,7 +833,7 @@ public final class MosaicViewModel: ObservableObject {
                     
                     // 4. Batch insert misses into two-tier cache in a single transaction
                     if !newlyDecoded.isEmpty && !Task.isCancelled {
-                        SourceCandidateCache.shared.putBatch(newlyDecoded)
+                        SourceCandidateCache.shared.putBatch(newlyDecoded, variant: cacheVariant)
                     }
                 }
                 
@@ -1657,6 +1660,8 @@ public final class MosaicViewModel: ObservableObject {
                     return FileManager.default.fileExists(atPath: path) ? url : nil
                 }
                 
+                // Matches were set directly on tiles; rebuild the reuse index from them.
+                newEngine.rebuildAssignmentIndex()
                 let finalRestoredCount = restoredCount
                 await MainActor.run { [weak self, finalRestoredCount] in
                     guard let self = self else { return }

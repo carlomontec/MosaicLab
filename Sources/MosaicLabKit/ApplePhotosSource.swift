@@ -151,7 +151,7 @@ public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
     
     // MARK: - Fast 16x16 Candidate Thumbnail Loading
     
-    public func loadCandidateThumbnail(for item: MosaicCandidateItem) async throws -> Data? {
+    public func loadCandidateThumbnail(for item: MosaicCandidateItem, tileAspect: CGFloat) async throws -> Data? {
         let assets = PHAsset.fetchAssets(withLocalIdentifiers: [item.id], options: nil)
         guard let asset = assets.firstObject else { return nil }
         
@@ -162,42 +162,19 @@ public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
             options.resizeMode = .fast
             options.isSynchronous = false
             
+            // Ask for the whole photo (aspect fit) and crop it ourselves, exactly like local files,
+            // so both sources match against the region the renderer will actually show.
             PHImageManager.default().requestImage(
                 for: asset,
-                targetSize: CGSize(width: 32, height: 32),
-                contentMode: .aspectFill,
+                targetSize: CGSize(width: 64, height: 64),
+                contentMode: .aspectFit,
                 options: options
             ) { image, info in
-                // Extract CGImage using platform-agnostic bridge
                 guard let cgImg = image?.cgImageBridge else {
                     continuation.resume(returning: nil)
                     return
                 }
-                
-                let colorSpace = CGColorSpaceCreateDeviceRGB()
-                let bytesPerRow = 16 * 4
-                guard let ctx = CGContext(
-                    data: nil,
-                    width: 16,
-                    height: 16,
-                    bitsPerComponent: 8,
-                    bytesPerRow: bytesPerRow,
-                    space: colorSpace,
-                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-                ) else {
-                    continuation.resume(returning: nil)
-                    return
-                }
-                
-                ctx.interpolationQuality = .low
-                ctx.draw(cgImg, in: CGRect(x: 0, y: 0, width: 16, height: 16))
-                
-                if let raw = ctx.data {
-                    let data = Data(bytes: raw, count: 16 * 16 * 4)
-                    continuation.resume(returning: data)
-                } else {
-                    continuation.resume(returning: nil)
-                }
+                continuation.resume(returning: ImageLoader.candidatePixels(from: cgImg, tileAspect: tileAspect))
             }
         }
     }

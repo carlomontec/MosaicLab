@@ -42,9 +42,9 @@ public final class LocalFolderImageSource: MosaicImageSource, @unchecked Sendabl
         return items
     }
     
-    public func loadCandidateThumbnail(for item: MosaicCandidateItem) async throws -> Data? {
+    public func loadCandidateThumbnail(for item: MosaicCandidateItem, tileAspect: CGFloat) async throws -> Data? {
         guard let url = item.originalURL else { return nil }
-        return loader.loadThumbnail(from: url, targetSize: 16)
+        return loader.loadThumbnail(from: url, targetSize: 16, tileAspect: tileAspect)
     }
     
     public func loadDisplayThumbnail(for item: MosaicCandidateItem, maxPixelSize: Int = 140) async throws -> CGImage? {

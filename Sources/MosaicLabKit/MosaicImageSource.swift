@@ -54,8 +54,9 @@ public protocol MosaicImageSource: AnyObject, Sendable {
     /// Enumerate all candidate items in the source (or current album).
     func enumerateCandidates(progress: (@Sendable (Int, Int) -> Void)?) async throws -> [MosaicCandidateItem]
     
-    /// Extract a 16x16 RGBA thumbnail Data buffer (1024 bytes) for fast candidate matching.
-    func loadCandidateThumbnail(for item: MosaicCandidateItem) async throws -> Data?
+    /// Extract a 16x16 RGBA thumbnail Data buffer (1024 bytes) for fast candidate matching,
+    /// center-cropped to `tileAspect` (tile width / height) like `ImageLoader.candidatePixels`.
+    func loadCandidateThumbnail(for item: MosaicCandidateItem, tileAspect: CGFloat) async throws -> Data?
     
     /// Load a display thumbnail (64-140px) for canvas rendering and tile inspection.
     func loadDisplayThumbnail(for item: MosaicCandidateItem, maxPixelSize: Int) async throws -> CGImage?

@@ -53,7 +53,8 @@ public final class MosaicTile: @unchecked Sendable {
         let bytesPerRow = size * 4
         var buffer = [UInt8](repeating: 0, count: size * bytesPerRow)
         
-        let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+        // Same color space as candidate thumbnails, so target and photos are compared like for like.
+        let rgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         
         let imgWidth = targetImage.width

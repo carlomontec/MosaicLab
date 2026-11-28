@@ -243,8 +243,9 @@ func main() async {
     var processedCount = 0
     let totalImages = imageURLs.count
     
+    let tileAspect = engine.tileAspect
     for url in imageURLs {
-        if let thumbPixels = loader.loadThumbnail(from: url, targetSize: 16) {
+        if let thumbPixels = loader.loadThumbnail(from: url, targetSize: 16, tileAspect: tileAspect) {
             let candidate = SourceImageCandidate(
                 identifier: url.path,
                 url: url,
