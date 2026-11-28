@@ -75,7 +75,7 @@ public struct TileDetailPopover: View {
                         }
                         .controlSize(.small)
                         .buttonStyle(.borderedProminent)
-                        .disabled(viewModel.isFindingSubstitute || viewModel.foundImageURLs.isEmpty)
+                        .disabled(viewModel.isFindingSubstitute || viewModel.isRunning || viewModel.foundImageURLs.isEmpty)
                         .help("Evaluate candidate images and assign the next-best matching photo for this tile")
                         
                         // Manual Choose Photo
@@ -86,6 +86,7 @@ public struct TileDetailPopover: View {
                         }
                         .controlSize(.small)
                         .buttonStyle(.bordered)
+                        .disabled(viewModel.isRunning)
                         .help("Choose any photo from disk to place in this tile")
                         
                         // Reveal in Finder (for local files)

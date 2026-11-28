@@ -99,17 +99,17 @@ public struct MainWindowView: View {
                         systemImage: viewModel.isRunning ? (viewModel.isPaused ? "play.fill" : "pause.fill") : "play.fill"
                     )
                 }
-                .disabled((!viewModel.canStart && !viewModel.isRunning) || viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled((!viewModel.canStart && !viewModel.isRunning) || viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
                 .keyboardShortcut("r", modifiers: [.command])
-                
+
                 if viewModel.isRunning {
                     Button(action: {
                         viewModel.stopMatching()
                     }) {
-                        Label("Stop", systemImage: "stop.fill")
+                        Label(viewModel.isStopping ? "Stopping..." : "Stop", systemImage: "stop.fill")
                     }
                     .keyboardShortcut(".", modifiers: [.command])
-                    .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+                    .disabled(viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
                 }
             }
         }

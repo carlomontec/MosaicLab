@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import ImageIO
+import os
 
 /// Immutable pre-rasterized tile snippet representation for thread-safe concurrent evaluation
 public struct PreparedTile: Sendable {
@@ -47,8 +48,17 @@ public final class MosaicEngine: @unchecked Sendable {
     /// O(K) spatial location tracking: maps candidate identifier to set of assigned tile indices
     private var candidateTileLocations: [String: Set<Int>] = [:]
     
-    public var isCancelled: Bool = false
-    public var isPaused: Bool = false
+    /// Run-control flags are written from the main thread and read from matching worker threads,
+    /// so they live behind a lock instead of being plain stored properties.
+    private let runFlags = OSAllocatedUnfairLock(initialState: (cancelled: false, paused: false))
+    public var isCancelled: Bool {
+        get { runFlags.withLock { $0.cancelled } }
+        set { runFlags.withLock { $0.cancelled = newValue } }
+    }
+    public var isPaused: Bool {
+        get { runFlags.withLock { $0.paused } }
+        set { runFlags.withLock { $0.paused = newValue } }
+    }
     public var edgeWeight: Float = 0.0 {
         didSet {
             if edgeWeight != oldValue {

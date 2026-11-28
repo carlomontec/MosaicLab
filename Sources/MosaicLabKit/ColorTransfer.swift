@@ -303,8 +303,6 @@ public enum ColorTransfer {
 
 // MARK: - MosaicTile Integration
 
-private var tileStatsAssociationKey: UInt8 = 0
-
 final class ColorStatisticsBox: @unchecked Sendable {
     let value: ColorStatistics
     init(_ value: ColorStatistics) { self.value = value }
@@ -313,22 +311,23 @@ final class ColorStatisticsBox: @unchecked Sendable {
 extension MosaicTile {
     /// Lazily computes and caches the OKLab color statistics of the target tile.
     public var targetColorStatistics: ColorStatistics {
-        if let existing = objc_getAssociatedObject(self, &tileStatsAssociationKey) as? ColorStatisticsBox {
-            return existing.value
+        if let existing = colorStatsLock.withLock({ $0 }) {
+            return existing
         }
         
         guard let data = self.targetPixels else {
             return ColorStatistics(meanL: 0.5, meanA: 0, meanB: 0, stdL: 0.1, stdA: 0.1, stdB: 0.1)
         }
         
-        let stats = (data as Data).withUnsafeBytes { ptr -> ColorStatistics in
+        let stats = data.withUnsafeBytes { ptr -> ColorStatistics in
             guard let baseAddress = ptr.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
                 return ColorStatistics(meanL: 0.5, meanA: 0, meanB: 0, stdL: 0.1, stdA: 0.1, stdB: 0.1)
             }
-            return ColorTransfer.computeStatistics(fromRGBA: baseAddress, count: (data as Data).count / 4)
+            return ColorTransfer.computeStatistics(fromRGBA: baseAddress, count: data.count / 4)
         }
         
-        objc_setAssociatedObject(self, &tileStatsAssociationKey, ColorStatisticsBox(stats), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        // Computing twice in a race is harmless (same input, same result); storing is atomic.
+        colorStatsLock.withLock { $0 = stats }
         return stats
     }
 }
