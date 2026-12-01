@@ -39,36 +39,66 @@ struct MatcherTests {
         return results[tile].first!.score
     }
 
-    static func scalarScore(_ engine: MosaicEngine, tile: Int, candidate: SourceImageCandidate) -> Float {
+    /// Plain, unoptimized reference for the color metrics, written straight from their definitions.
+    /// It exists only in tests, as an independent check of the single production scorer.
+    static func referenceScore(_ engine: MosaicEngine, tile: Int, candidate: SourceImageCandidate) -> Float {
         let t = engine.tiles[tile]
-        return t.targetBuffer.withUnsafeBufferPointer { target in
-            t.maskBuffer.withUnsafeBufferPointer { mask in
-                candidate.thumbnailPixels.withUnsafeBytes { cand in
-                    MosaicMatcher.shared().compareTargetPixels(
-                        target.baseAddress!,
-                        targetEdgeDesc: t.edgeDescriptor,
-                        candidatePixels: cand.baseAddress!.assumingMemoryBound(to: UInt8.self),
-                        candidateEdgeDesc: candidate.edgeDescriptor,
-                        maskPixels: mask.baseAddress!,
-                        metric: engine.metric,
-                        edgeWeight: engine.edgeWeight
-                    )
-                }
-            }
+        let target = t.targetBuffer, mask = t.maskBuffer
+        let cand = [UInt8](candidate.thumbnailPixels)
+        var sum = 0.0, weight = 0.0
+        let maxDiff: Double
+        switch engine.metric {
+        case .rgb: maxDiff = 3 * 255 * 255
+        case .riemersma: maxDiff = 9 * 255 * 255
+        case .monochrome: maxDiff = 255 * 255
         }
+        for p in 0..<256 {
+            let w = Double(mask[p]) / 255
+            let r1 = Double(target[p * 4]), g1 = Double(target[p * 4 + 1]), b1 = Double(target[p * 4 + 2])
+            let r2 = Double(cand[p * 4]), g2 = Double(cand[p * 4 + 1]), b2 = Double(cand[p * 4 + 2])
+            let d: Double
+            switch engine.metric {
+            case .rgb:
+                d = (r1 - r2) * (r1 - r2) + (g1 - g2) * (g1 - g2) + (b1 - b2) * (b1 - b2)
+            case .monochrome:
+                let dy = 0.2126 * (r1 - r2) + 0.7152 * (g1 - g2) + 0.0722 * (b1 - b2)
+                d = dy * dy
+            case .riemersma:
+                let rmean = (r1 + r2) / 2 / 255
+                d = (2 + rmean) * (r1 - r2) * (r1 - r2) + 4 * (g1 - g2) * (g1 - g2) + (3 - rmean) * (b1 - b2) * (b1 - b2)
+            }
+            sum += w * d
+            weight += w
+        }
+        return Float(min(1, sum / (max(weight, 0.0001) * maxDiff)))
     }
-
-    @Test("SIMD and scalar scorers agree", arguments: [MosaicColorMetric.rgb, .riemersma, .monochrome])
-    func scorersAgree(metric: MosaicColorMetric) throws {
+    
+    @Test("Scorer matches the reference definition of each metric", arguments: [MosaicColorMetric.rgb, .riemersma, .monochrome])
+    func scorerMatchesReference(metric: MosaicColorMetric) throws {
         let engine = try Self.preparedEngine(metric: metric)
         let candidates = Self.randomCandidates(count: 20, seed: 7)
-        // The scalar monochrome path rounds luma to integers, so allow a little slack there.
-        let tolerance: Float = metric == .monochrome ? 0.005 : 1e-4
         for tile in 0..<engine.tiles.count {
             for cand in candidates {
                 let fast = Self.fastScore(engine, tile: tile, candidate: cand)
-                let scalar = Self.scalarScore(engine, tile: tile, candidate: cand)
-                #expect(abs(fast - scalar) <= tolerance, "tile \(tile) \(cand.identifier): fast \(fast) vs scalar \(scalar)")
+                let reference = Self.referenceScore(engine, tile: tile, candidate: cand)
+                #expect(abs(fast - reference) <= 1e-4, "tile \(tile) \(cand.identifier): \(fast) vs reference \(reference)")
+            }
+        }
+    }
+    
+    @Test("Single-tile scoring equals batch scoring", arguments: [MosaicColorMetric.rgb, .riemersma, .monochrome])
+    func singleTileMatchesBatch(metric: MosaicColorMetric) throws {
+        let engine = try Self.preparedEngine(metric: metric)
+        engine.edgeWeight = 0.5
+        let store = PlanarTileStore(tiles: engine.tiles, metric: metric, edgeWeight: 0.5)
+        let candidates = Self.randomCandidates(count: 15, seed: 8)
+        for tile in 0..<engine.tiles.count {
+            let single = FastTileMatcher.scores(store: store, tile: tile, candidates: candidates, metric: metric)
+            for (c, cand) in candidates.enumerated() {
+                var best = [Float](repeating: .infinity, count: engine.tiles.count)
+                best[tile] = .infinity
+                let batch = FastTileMatcher.match(store: store, candidates: [cand], metric: metric, edgeWeight: 0.5, currentBestScores: best, keepTopK: 1)
+                #expect(abs(batch[tile].first!.score - single[c]) < 1e-6)
             }
         }
     }
