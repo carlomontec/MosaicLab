@@ -25,7 +25,7 @@ public struct MosaicCanvasView: View {
                         engine: viewModel.engine,
                         targetImage: viewModel.targetCGImage,
                         blendOpacity: viewModel.blendOpacity,
-                        strokeWidth: viewModel.strokeWidth,
+                        strokeWidth: viewModel.canvasStrokeWidth,
                         strokeColor: viewModel.strokeColor,
                         colorTransferStrength: viewModel.colorTransferStrength,
                         isMonochrome: (viewModel.colorMetric == .monochrome),
@@ -43,20 +43,10 @@ public struct MosaicCanvasView: View {
                             viewModel.zoomScale = max(0.25, min(4.0, viewModel.zoomScale * (1.0 + factor)))
                         }
                     )
+                    // Click vs. drag is told apart inside the platform view: a click opens the
+                    // tile, a drag pans (reported through onPan).
                     .scaleEffect(viewModel.zoomScale)
                     .offset(viewModel.panOffset)
-                    .gesture(
-                        DragGesture()
-                            .onChanged { val in
-                                viewModel.panOffset = CGSize(
-                                    width: viewModel.dragBaseOffset.width + val.translation.width,
-                                    height: viewModel.dragBaseOffset.height + val.translation.height
-                                )
-                            }
-                            .onEnded { _ in
-                                viewModel.dragBaseOffset = viewModel.panOffset
-                            }
-                    )
                     .padding(20)
                     .shadow(color: .black.opacity(0.2), radius: 8, x: 0, y: 3)
                     
@@ -179,6 +169,21 @@ public struct MosaicCanvasView: View {
                             
                             Divider()
                                 .frame(height: 16)
+                            
+                            // Tile outline visibility (canvas only; export decides separately)
+                            Button(action: {
+                                viewModel.showTileOutlines.toggle()
+                            }) {
+                                Image(systemName: viewModel.showTileOutlines ? "square.grid.3x3.fill" : "square.grid.3x3")
+                                    .font(.caption)
+                                    .foregroundColor(viewModel.showTileOutlines && viewModel.strokeWidth > 0 ? .accentColor : .secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(viewModel.strokeWidth <= 0)
+                            .keyboardShortcut("l", modifiers: [.command, .shift])
+                            .help(viewModel.strokeWidth <= 0
+                                  ? "Tile outlines are off (set a width under Tile Outlines in the sidebar)"
+                                  : (viewModel.showTileOutlines ? "Hide tile outlines on the canvas (⇧⌘L)" : "Show tile outlines on the canvas (⇧⌘L)"))
                             
                             // Refresh Preview Button
                             Button(action: {
@@ -389,28 +394,64 @@ private final class NSMosaicView: NSView {
         onMagnify?(event.magnification)
     }
     
+    // MARK: Click vs. drag
+    
+    /// Movement (in points) after which a press counts as a drag (pan) instead of a click.
+    private static let dragThreshold: CGFloat = 4
+    private var pressLocation: CGPoint?
+    private var lastDragLocation: CGPoint?
+    private var isPanning = false
+    
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+    
     override func mouseDown(with event: NSEvent) {
+        pressLocation = event.locationInWindow
+        lastDragLocation = event.locationInWindow
+        isPanning = false
+    }
+    
+    override func mouseDragged(with event: NSEvent) {
+        guard let start = pressLocation, let last = lastDragLocation else { return }
+        let p = event.locationInWindow
+        if !isPanning {
+            guard hypot(p.x - start.x, p.y - start.y) >= Self.dragThreshold else { return }
+            isPanning = true
+            NSCursor.closedHand.push()
+        }
+        // Window coordinates grow upward; the canvas offset grows downward.
+        onPan?(CGSize(width: p.x - last.x, height: -(p.y - last.y)))
+        lastDragLocation = p
+    }
+    
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            pressLocation = nil
+            lastDragLocation = nil
+        }
+        if isPanning {
+            isPanning = false
+            NSCursor.pop()
+            return
+        }
+        selectTile(at: convert(event.locationInWindow, from: nil))
+    }
+    
+    /// Opens the tile under `location` (view coordinates), if any.
+    private func selectTile(at location: CGPoint) {
         guard let engine = self.engine else { return }
-        let location = convert(event.locationInWindow, from: nil)
-        
         let mSize = engine.mosaicSize
         guard mSize.width > 0, mSize.height > 0 else { return }
         let scale = min(bounds.width / mSize.width, bounds.height / mSize.height)
         let drawOriginX = (bounds.width - mSize.width * scale) / 2.0
         let drawOriginY = (bounds.height - mSize.height * scale) / 2.0
-        
-        // Convert to mosaic coordinates
         let mosaicPoint = CGPoint(
             x: (location.x - drawOriginX) / scale,
             y: (location.y - drawOriginY) / scale
         )
-        
-        // Find tapped tile
-        for tile in engine.tiles {
-            if tile.geometry.outline.contains(mosaicPoint) {
-                onTileTapped?(tile)
-                return
-            }
+        if let tile = engine.tiles.first(where: { $0.geometry.outline.contains(mosaicPoint) }) {
+            onTileTapped?(tile)
         }
     }
     
@@ -484,10 +525,21 @@ private final class UIMosaicView: UIView {
         backgroundColor = .clear
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         addGestureRecognizer(tapGesture)
+        // One-finger drag pans; a tap (no movement) still opens the tile.
+        let panGesture = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
+        panGesture.maximumNumberOfTouches = 1
+        addGestureRecognizer(panGesture)
     }
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+    
+    @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
+        // Report incremental movement in window coordinates (unaffected by the canvas zoom).
+        let t = gesture.translation(in: window)
+        onPan?(CGSize(width: t.x, height: t.y))
+        gesture.setTranslation(.zero, in: window)
     }
     
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {

@@ -83,6 +83,17 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var strokeColor: String = "black" {
         didSet { canvasVersion += 1 }
     }
+    /// Whether tile outlines are drawn on the canvas. Purely a viewing aid: it never changes
+    /// the outline style, the matching, or what gets exported.
+    @Published public var showTileOutlines: Bool = true {
+        didSet { canvasVersion += 1 }
+    }
+    /// Whether the exported image includes tile outlines. Chosen in the export sheet, where it
+    /// starts out matching what the canvas currently shows.
+    @Published public var exportIncludesOutlines: Bool = true
+    
+    /// Outline width actually drawn on the canvas.
+    public var canvasStrokeWidth: Double { showTileOutlines ? strokeWidth : 0 }
     @Published public var maxReuse: Int = 0
     @Published public var minDistance: Int = 2
     @Published public var colorMetric: MosaicColorMetric = .riemersma {
@@ -1086,7 +1097,7 @@ public final class MosaicViewModel: ObservableObject {
         
         let tilesCopy = engine.tiles
         let mosaicSizeCopy = engine.mosaicSize
-        let stroke = Float(self.strokeWidth)
+        let stroke = self.exportIncludesOutlines ? Float(self.strokeWidth) : 0
         let strokeCol = self.strokeColor
         let isMono = (self.colorMetric == .monochrome)
         let transfer = Float(self.colorTransferStrength)

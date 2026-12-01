@@ -263,3 +263,38 @@ public final class MosaicRenderer {
         return context.makeImage()
     }
 }
+
+// MARK: - Export format availability
+
+public enum MosaicExportFormat: String, CaseIterable, Sendable {
+    case heic = "HEIC"
+    case avif = "AVIF"
+    case png = "PNG"
+    case jpeg = "JPG"
+    
+    /// Uniform Type Identifier ImageIO writes this format with.
+    public var typeIdentifier: String {
+        switch self {
+        case .heic: return "public.heic"
+        case .avif: return "public.avif"
+        case .png: return "public.png"
+        case .jpeg: return "public.jpeg"
+        }
+    }
+    
+    /// Whether this Mac (or iPad) can write the format. Asked from ImageIO at runtime rather than
+    /// assumed from the OS version, because encoder support (AVIF in particular) varies by release.
+    public var isSupported: Bool {
+        Self.writableTypes.contains(typeIdentifier)
+    }
+    
+    /// Formats this device can export, in display order.
+    public static var supported: [MosaicExportFormat] {
+        allCases.filter(\.isSupported)
+    }
+    
+    private static let writableTypes: Set<String> = {
+        let ids = (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? []
+        return Set(ids)
+    }()
+}

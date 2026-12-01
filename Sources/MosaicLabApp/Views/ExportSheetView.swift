@@ -1,4 +1,5 @@
 import SwiftUI
+import MosaicLabKit
 #if os(macOS)
 import AppKit
 #endif
@@ -55,17 +56,29 @@ public struct ExportSheetView: View {
                     .font(.subheadline)
                     .fontWeight(.medium)
                 
+                // Only formats this Mac can actually write are offered (AVIF encoding is not
+                // available on every macOS version).
                 Picker("Format", selection: $viewModel.exportFormat) {
-                    Text("HEIC (Recommended)").tag("HEIC")
-                    Text("AVIF (Modern AV1)").tag("AVIF")
-                    Text("PNG (Lossless)").tag("PNG")
-                    Text("JPEG (Universal)").tag("JPG")
+                    ForEach(MosaicExportFormat.supported, id: \.self) { format in
+                        Text(Self.label(for: format)).tag(format.rawValue)
+                    }
                 }
                 #if os(macOS)
                 .pickerStyle(.radioGroup)
                 #else
                 .pickerStyle(.inline)
                 #endif
+            }
+            
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Include tile outlines", isOn: $viewModel.exportIncludesOutlines)
+                    .disabled(viewModel.strokeWidth <= 0)
+                Text(viewModel.strokeWidth > 0
+                     ? String(format: "%g px %@ lines between tiles. Showing or hiding them on the canvas doesn't change this.", viewModel.strokeWidth, viewModel.strokeColor == "white" ? "white" : "dark")
+                     : "Outlines are off. Set a width under Tile Outlines in the sidebar to add them.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             
             if let error = viewModel.exportErrorMessage {
@@ -89,6 +102,23 @@ public struct ExportSheetView: View {
         }
         .padding(24)
         .frame(width: 380)
+        .onAppear {
+            // Fall back to PNG if the remembered format can't be written on this Mac.
+            if MosaicExportFormat(rawValue: viewModel.exportFormat)?.isSupported != true {
+                viewModel.exportFormat = MosaicExportFormat.png.rawValue
+            }
+            // Start from what the canvas shows; the user can still change it here.
+            viewModel.exportIncludesOutlines = viewModel.showTileOutlines && viewModel.strokeWidth > 0
+        }
+    }
+    
+    private static func label(for format: MosaicExportFormat) -> String {
+        switch format {
+        case .heic: return "HEIC (Recommended)"
+        case .avif: return "AVIF (Modern AV1)"
+        case .png: return "PNG (Lossless)"
+        case .jpeg: return "JPEG (Universal)"
+        }
     }
     
     private func startExport() {

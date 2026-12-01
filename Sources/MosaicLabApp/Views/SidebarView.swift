@@ -238,7 +238,7 @@ public struct SidebarView: View {
                             ))
                             .font(.caption)
                             .disabled(viewModel.isRunning)
-                            .help("Ensures adjacent tiles differ by at most one subdivision level for smooth, organic transitions (Klein et al. 2002)")
+                            .help("Ensures adjacent tiles differ by at most one subdivision level for smooth, organic transitions (balanced quadtrees; de Berg et al., Computational Geometry, ch. 14)")
                             
                             if viewModel.quadtreeAlgorithm == "variance" {
                                 VStack(alignment: .leading, spacing: 4) {
@@ -279,7 +279,7 @@ public struct SidebarView: View {
                             HStack {
                                 Text("Tile Outlines:")
                                 Spacer()
-                                Text(viewModel.strokeWidth > 0 ? String(format: "%.1f px", viewModel.strokeWidth) : "Off")
+                                Text(viewModel.strokeWidth > 0 ? String(format: "%g px", viewModel.strokeWidth) : "Off")
                                     .foregroundColor(.secondary)
                                     .monospacedDigit()
                             }
