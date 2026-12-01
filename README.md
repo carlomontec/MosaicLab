@@ -10,8 +10,9 @@
 </p>
 
 <p align="center">
+  <a href="#download-and-install"><strong>⬇️ Download</strong></a> |
   <a href="MANUAL.md"><strong>📖 User Manual & Algorithmic Handbook</strong></a> |
-  <a href="#quick-start"><strong>🚀 Quick Start</strong></a> |
+  <a href="#build-from-source"><strong>🛠️ Build from Source</strong></a> |
   <a href="#core-algorithms--features"><strong>⚙️ Algorithms</strong></a> |
   <a href="#command-line-interface-cli"><strong>💻 CLI</strong></a>
 </p>
@@ -24,10 +25,60 @@
 
 ---
 
+## Download and Install
+
+No coding needed. This takes about two minutes.
+
+### 1. Check your Mac
+
+Open the  Apple menu → **About This Mac** and look for:
+
+- **Chip: Apple M1, M2, M3, M4** (or newer). Macs with an Intel processor can't run this version yet.
+- **macOS 13 Ventura** or newer.
+
+### 2. Download
+
+Go to the **[latest release](https://github.com/carlomontec/MosaicLab/releases/latest)** and click the file ending in **`-AppleSilicon.zip`** under *Assets*.
+
+### 3. Install
+
+1. Open your **Downloads** folder and double-click the zip. A **MosaicLab** app appears next to it.
+2. Drag **MosaicLab** into your **Applications** folder.
+
+### 4. Open it the first time (one-time security step)
+
+The first time you open MosaicLab, macOS shows a warning like *"MosaicLab" Not Opened* or *Apple could not verify "MosaicLab" is free of malware*. This is expected:
+
+> **Why the warning?** Apple only skips it for apps from developers in its paid developer program. MosaicLab isn't enrolled yet, so macOS asks you to confirm once. Nothing is wrong with the app, and the full source code is in this repository.
+
+To allow it:
+
+1. Click **Done** (or **OK**) to close the warning. Don't click *Move to Trash*.
+2. Open  → **System Settings** → **Privacy & Security**.
+3. Scroll down to the **Security** section. You'll see *"MosaicLab" was blocked to protect your Mac*. Click **Open Anyway**.
+4. Confirm with **Open Anyway** again, then enter your Mac password or use Touch ID.
+
+That's it. From now on MosaicLab opens like any other app.
+
+> [!TIP]
+> Don't see **Open Anyway**? Try opening MosaicLab once more from Applications, then go back to **Privacy & Security**. The button only appears for about an hour after a blocked attempt.
+
+### 5. Make your first mosaic
+
+1. **Choose a picture:** drag a photo onto the left panel, or click **Choose Picture…**. This is the image the mosaic will recreate.
+2. **Add your photos:** tick **Apple Photos** to use your library, or click **+ Add Folder…** to use a folder of pictures. More photos (a few hundred or more) give better results.
+3. Click **▶ Start** in the toolbar and watch the mosaic fill in.
+4. Click **Export…** to save a full-resolution image.
+
+The [User Manual](MANUAL.md) explains every setting if you want to fine-tune.
+
+---
+
 ## Core Algorithms & Features
 
 ### 🔲 Adaptive Multi-Resolution Quadtree Tiling
 Instead of restricting the canvas to a uniform grid, MosaicLab can recursively subdivide regions based on local image complexity:
+- **Adaptive (Error-Driven, default)**: Greedily splits the tile whose subdivision removes the most OKLab color error, until a tile budget set by Detail Sensitivity is reached. Flat areas stay coarse and the tile count is predictable.
 - **Julia Extrema Range**: Homogeneity test (`max - min < threshold`) inspired by `ImageSegmentation.jl`, isolating fine contours (eyes, lips, high-contrast borders) without area dilution.
 - **RGB Color Range**: Multi-channel Chebyshev divergence test that captures chromatic boundaries even when luminance is identical.
 - **$O(1)$ Summed-Area Table Variance**: Constant-time evaluation of local luminance standard deviation via Crow (1984) Integral Images.
@@ -58,9 +109,9 @@ To preserve the visual flow of lines, strokes, and contours:
 
 ---
 
-## Quick Start
+## Build from Source
 
-### Building and Running the App
+For developers. Requires Xcode 16 or newer.
 
 ```bash
 swift build -c release
@@ -68,9 +119,11 @@ bash scripts/bundle_app.sh
 open "MosaicLab.app"
 ```
 
+Run the tests with `swift test`.
+
 > [!NOTE]
 > **Ad-Hoc Signing Notice**  
-> If launching an ad-hoc signed build locally, macOS may require confirming the open dialog on first launch:
+> Local builds are ad-hoc signed. If macOS blocks a copy you downloaded or moved from another Mac, use **Open Anyway** as described in [Download and Install](#download-and-install), or clear the quarantine flag:
 > ```bash
 > xattr -cr "MosaicLab.app"
 > ```
