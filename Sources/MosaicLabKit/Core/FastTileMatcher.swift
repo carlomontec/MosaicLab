@@ -65,6 +65,7 @@ public final class FastTileMatcher {
         let chunk = (n + chunks - 1) / chunks
         
         let isMono = metric == .monochrome
+        let lumaR: Float = 0.2126, lumaG: Float = 0.7152, lumaB: Float = 0.0722
         
         var results = [[FastMatchResult]](repeating: [], count: n)
         let resultsLock = NSLock()
@@ -104,13 +105,20 @@ public final class FastTileMatcher {
                             let dG = UnsafeRawPointer(tb + 16).loadUnaligned(as: SIMD16<Float>.self) - UnsafeRawPointer(cb + 16).loadUnaligned(as: SIMD16<Float>.self)
                             let dB = UnsafeRawPointer(tb + 32).loadUnaligned(as: SIMD16<Float>.self) - UnsafeRawPointer(cb + 32).loadUnaligned(as: SIMD16<Float>.self)
                             
-                            let lb: Float
+                            // Kept as small typed steps: long SIMD expressions with literals are
+                            // too slow for older Swift compilers to type-check.
+                            var blockSq: SIMD16<Float>
                             if isMono {
-                                let dY = 0.2126 * dR + 0.7152 * dG + 0.0722 * dB
-                                lb = (dY * dY).sum() * 16.0 * inv * ef
+                                var dY: SIMD16<Float> = lumaR * dR
+                                dY += lumaG * dG
+                                dY += lumaB * dB
+                                blockSq = dY * dY
                             } else {
-                                lb = (lbScale * (dR * dR + dB * dB) + gScale * dG * dG).sum() * 16.0 * inv * ef
+                                let rb: SIMD16<Float> = dR * dR + dB * dB
+                                blockSq = lbScale * rb
+                                blockSq += gScale * (dG * dG)
                             }
+                            let lb: Float = blockSq.sum() * 16.0 * inv * ef
                             
                             let candidateLimit = min(bs, topMatches.last?.score ?? bs)
                             if keepTopK == 1 {
@@ -177,25 +185,44 @@ public final class FastTileMatcher {
         @inline(__always) func load(_ p: UnsafePointer<Float>, _ k: Int) -> SIMD16<Float> {
             UnsafeRawPointer(p + k).loadUnaligned(as: SIMD16<Float>.self)
         }
+        // Written as small, explicitly typed steps: long SIMD expressions mixing literals are too
+        // slow for older Swift compilers (Xcode 16) to type-check.
         var acc = SIMD16<Float>(repeating: 0)
         switch metric {
         case .rgb:
             for k in stride(from: 0, to: 256, by: 16) {
-                let dr = load(tr, k) - load(cr, k), dg = load(tg, k) - load(cg, k), db = load(tb, k) - load(cb, k)
-                acc += load(tw, k) * (dr * dr + dg * dg + db * db)
+                let dr: SIMD16<Float> = load(tr, k) - load(cr, k)
+                let dg: SIMD16<Float> = load(tg, k) - load(cg, k)
+                let db: SIMD16<Float> = load(tb, k) - load(cb, k)
+                var sq: SIMD16<Float> = dr * dr
+                sq += dg * dg
+                sq += db * db
+                acc += load(tw, k) * sq
             }
         case .monochrome:
+            let kR: Float = 0.2126, kG: Float = 0.7152, kB: Float = 0.0722
             for k in stride(from: 0, to: 256, by: 16) {
-                let dy = 0.2126 * (load(tr, k) - load(cr, k)) + 0.7152 * (load(tg, k) - load(cg, k)) + 0.0722 * (load(tb, k) - load(cb, k))
+                var dy: SIMD16<Float> = kR * (load(tr, k) - load(cr, k))
+                dy += kG * (load(tg, k) - load(cg, k))
+                dy += kB * (load(tb, k) - load(cb, k))
                 acc += load(tw, k) * (dy * dy)
             }
         case .riemersma:
+            let halfPer255: Float = 0.5 / 255.0
+            let two: Float = 2.0, three: Float = 3.0, four: Float = 4.0
             for k in stride(from: 0, to: 256, by: 16) {
                 let r1 = load(tr, k), r2 = load(cr, k)
-                let dr = r1 - r2, dg = load(tg, k) - load(cg, k), db = load(tb, k) - load(cb, k)
+                let dr: SIMD16<Float> = r1 - r2
+                let dg: SIMD16<Float> = load(tg, k) - load(cg, k)
+                let db: SIMD16<Float> = load(tb, k) - load(cb, k)
                 // Redmean weighting: red/blue weights shift with the mean red level.
-                let ravg = (r1 + r2) * (0.5 / 255.0)
-                acc += load(tw, k) * ((2.0 + ravg) * dr * dr + 4.0 * dg * dg + (3.0 - ravg) * db * db)
+                let ravg: SIMD16<Float> = (r1 + r2) * halfPer255
+                let redWeight: SIMD16<Float> = ravg + two
+                let blueWeight: SIMD16<Float> = three - ravg
+                var d: SIMD16<Float> = redWeight * (dr * dr)
+                d += four * (dg * dg)
+                d += blueWeight * (db * db)
+                acc += load(tw, k) * d
             }
         }
         return min(1.0, acc.sum() * store.invNorm[t])
