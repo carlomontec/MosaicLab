@@ -77,8 +77,12 @@ public final class ImageLoader: @unchecked Sendable {
         return urls
     }
     
-    /// Loads a 16x16 RGBA thumbnail from an image URL (including HEIC) using ImageIO.
-    public func loadThumbnail(from url: URL, targetSize: Int = 16) -> Data? {
+    /// Loads the matcher's 16x16 RGBA thumbnail for an image file (including HEIC).
+    ///
+    /// The photo is center-cropped to `tileAspect` (tile width / height) before resampling, which is
+    /// exactly the part of the photo the renderer shows when it aspect-fills the tile. Matching the
+    /// whole, squashed photo instead would score content that is never displayed.
+    public func loadThumbnail(from url: URL, targetSize: Int = 16, tileAspect: CGFloat = 1.0) -> Data? {
         let options: [CFString: Any] = [
             kCGImageSourceShouldCache: false
         ]
@@ -87,9 +91,10 @@ public final class ImageLoader: @unchecked Sendable {
             return nil
         }
         
+        // Decode a little larger than the output so the crop still has real pixels to resample.
         let thumbOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: targetSize,
+            kCGImageSourceThumbnailMaxPixelSize: max(targetSize * 4, 64),
             kCGImageSourceCreateThumbnailWithTransform: true, // Auto-rotate for HEIC / EXIF orientation!
             kCGImageSourceShouldCacheImmediately: true
         ]
@@ -98,36 +103,44 @@ public final class ImageLoader: @unchecked Sendable {
             return nil
         }
         
-        return extractRGBABytes(from: thumbImage, width: targetSize, height: targetSize)
+        return Self.candidatePixels(from: thumbImage, tileAspect: tileAspect, size: targetSize)
     }
     
-    private func extractRGBABytes(from cgImage: CGImage, width: Int, height: Int) -> Data? {
-        let bytesPerRow = width * 4
-        var buffer = [UInt8](repeating: 0, count: width * height * 4)
+    /// Center-crops `image` to `tileAspect` and resamples it to `size`x`size` RGBA bytes in sRGB.
+    /// Shared by every photo source so all candidates are prepared identically.
+    public static func candidatePixels(from image: CGImage, tileAspect: CGFloat, size: Int = 16) -> Data? {
+        let w = CGFloat(image.width)
+        let h = CGFloat(image.height)
+        guard w > 0, h > 0, size > 0 else { return nil }
+        let aspect = tileAspect > 0 && tileAspect.isFinite ? tileAspect : 1.0
         
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        var crop = CGRect(x: 0, y: 0, width: w, height: h)
+        if w / h > aspect {
+            crop.size.width = (h * aspect).rounded()
+            crop.origin.x = ((w - crop.width) / 2).rounded(.down)
+        } else {
+            crop.size.height = (w / aspect).rounded()
+            crop.origin.y = ((h - crop.height) / 2).rounded(.down)
+        }
+        let cropped = image.cropping(to: crop.integral) ?? image
+        
+        let bytesPerRow = size * 4
+        var buffer = [UInt8](repeating: 0, count: size * bytesPerRow)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
         
         let success = buffer.withUnsafeMutableBytes { ptr -> Bool in
-            guard let baseAddress = ptr.baseAddress else { return false }
-            guard let context = CGContext(
-                data: baseAddress,
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow,
-                space: colorSpace,
-                bitmapInfo: bitmapInfo
-            ) else {
+            guard let baseAddress = ptr.baseAddress,
+                  let context = CGContext(
+                    data: baseAddress, width: size, height: size, bitsPerComponent: 8,
+                    bytesPerRow: bytesPerRow, space: colorSpace, bitmapInfo: bitmapInfo
+                  ) else {
                 return false
             }
-            
             context.interpolationQuality = .high
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            context.draw(cropped, in: CGRect(x: 0, y: 0, width: size, height: size))
             return true
         }
-        guard success else { return nil }
-        
-        return Data(buffer)
+        return success ? Data(buffer) : nil
     }
 }

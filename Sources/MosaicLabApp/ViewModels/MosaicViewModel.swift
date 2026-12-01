@@ -132,7 +132,7 @@ public final class MosaicViewModel: ObservableObject {
             if quadtreeDetailAlpha != oldValue && shapeType == .quadtree { prepareTiles() }
         }
     }
-    @Published public var quadtreeAlgorithm: String = "juliaRange" {
+    @Published public var quadtreeAlgorithm: String = "adaptive" {
         didSet {
             guard !isLoadingProject else { return }
             if quadtreeAlgorithm != oldValue && shapeType == .quadtree { prepareTiles() }
@@ -195,6 +195,8 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var engine: MosaicEngine?
     @Published public var isRunning: Bool = false
     @Published public var isPaused: Bool = false
+    /// True between pressing Stop and the matching task actually finishing its in-flight chunk.
+    @Published public var isStopping: Bool = false
     @Published public var processedImagesCount: Int = 0
     @Published public var totalImagesCount: Int = 0
     @Published public var matchedTilesCount: Int = 0
@@ -240,38 +242,62 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var showingClearDiskConfirm: Bool = false
     @Published public var showingClearRAMConfirm: Bool = false
     
+    /// Reads cache sizes off the main thread: the SQLite count waits on the same lock the matching
+    /// run holds during batch transactions, and sizing the thumbnail cache walks its whole directory.
     public func updateCacheStatistics() {
-        let ramCount = SourceCandidateCache.shared.ramPhotoCount
-        let ramBytes = SourceCandidateCache.shared.ramSizeBytes
-        let diskCount = SourceCandidateCache.shared.diskPhotoCount
-        let diskBytes = SourceCandidateCache.shared.diskSizeBytes + MosaicThumbnailCache.shared.diskSizeBytes
-        
-        self.ramCachePhotosCount = ramCount
-        self.ramCacheSizeText = ByteCountFormatter.string(fromByteCount: ramBytes, countStyle: .file)
-        self.diskCachePhotosCount = diskCount
-        self.diskCacheSizeText = ByteCountFormatter.string(fromByteCount: diskBytes, countStyle: .file)
+        Task.detached(priority: .utility) { [weak self] in
+            let ramCount = SourceCandidateCache.shared.ramPhotoCount
+            let ramBytes = SourceCandidateCache.shared.ramSizeBytes
+            let diskCount = SourceCandidateCache.shared.diskPhotoCount
+            let diskBytes = SourceCandidateCache.shared.diskSizeBytes + MosaicThumbnailCache.shared.diskSizeBytes
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
+                self.ramCachePhotosCount = ramCount
+                self.ramCacheSizeText = ByteCountFormatter.string(fromByteCount: ramBytes, countStyle: .file)
+                self.diskCachePhotosCount = diskCount
+                self.diskCacheSizeText = ByteCountFormatter.string(fromByteCount: diskBytes, countStyle: .file)
+            }
+        }
+    }
+    
+    /// Runs a cache-clearing operation in the background, then refreshes statistics and the canvas.
+    private func performCacheMaintenance(status: String, _ work: @escaping @Sendable () -> Void) {
+        guard !isRunning else {
+            statusMessage = "Stop matching before clearing caches."
+            return
+        }
+        statusMessage = "Clearing cache..."
+        Task.detached(priority: .userInitiated) { [weak self] in
+            work()
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
+                self.statusMessage = status
+                self.canvasVersion += 1
+                self.updateCacheStatistics()
+            }
+        }
     }
     
     public func clearRAMCache() {
-        SourceCandidateCache.shared.clearRAM()
-        MosaicThumbnailCache.shared.clear()
-        updateCacheStatistics()
-        statusMessage = "RAM cache cleared."
+        performCacheMaintenance(status: "RAM cache cleared.") {
+            SourceCandidateCache.shared.clearRAM()
+            MosaicThumbnailCache.shared.clear()
+        }
     }
     
     public func clearDiskCache() {
-        SourceCandidateCache.shared.clearDisk()
-        MosaicThumbnailCache.shared.clearDisk()
-        updateCacheStatistics()
-        statusMessage = "Disk cache purged."
+        performCacheMaintenance(status: "Disk cache purged.") {
+            SourceCandidateCache.shared.clearDisk()
+            MosaicThumbnailCache.shared.clearDisk()
+        }
     }
     
     public func clearAllCaches() {
-        SourceCandidateCache.shared.clearAll()
-        MosaicThumbnailCache.shared.clear()
-        MosaicThumbnailCache.shared.clearDisk()
-        updateCacheStatistics()
-        statusMessage = "All caches cleared."
+        performCacheMaintenance(status: "All caches cleared.") {
+            SourceCandidateCache.shared.clearAll()
+            MosaicThumbnailCache.shared.clear()
+            MosaicThumbnailCache.shared.clearDisk()
+        }
     }
     
     // Canvas interaction state
@@ -297,6 +323,9 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var projectLoadingProgress: Double = 0.0
     
     private var matchingTask: Task<Void, Never>?
+    /// Incremented for every run (and whenever a run is abandoned) so a finishing task can tell
+    /// whether it still owns the UI state, or was superseded by Stop/New/Open.
+    private var matchingRunID: Int = 0
     private var tilePrepTask: Task<Void, Never>?
     private var sourcesScanTask: Task<Void, Never>?
     private let loader = ImageLoader()
@@ -410,6 +439,7 @@ public final class MosaicViewModel: ObservableObject {
             case "colorRange": return .colorRange
             case "variance": return .variance
             case "wholeCanvas": return .wholeCanvas
+            case "adaptive": return .adaptive
             default: return .juliaRange
             }
         }()
@@ -667,18 +697,29 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     public func startMatching() {
-        guard !isExporting, let engine = self.engine, !candidateItems.isEmpty else { return }
-        
+        // Never start a second run while a previous task (even a stopping one) still touches the engine.
+        guard !isExporting, matchingTask == nil, let engine = self.engine, !candidateItems.isEmpty else { return }
+
         #if canImport(UserNotifications)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         #endif
-        
+
+        // A previous Stop leaves the engine cancelled; clear it or every batch is skipped.
+        engine.isCancelled = false
+        engine.isPaused = false
+        matchingRunID += 1
+        let runID = matchingRunID
+
         self.isRunning = true
         self.isPaused = false
+        self.isStopping = false
         self.statusMessage = "Matching photos..."
-        
+
         let items = self.candidateItems
-        
+        // Candidates are cropped to the tile shape, so cached thumbnails are keyed by it too.
+        let tileAspect = engine.tileAspect
+        let cacheVariant = engine.candidateCacheVariant
+
         matchingTask = Task.detached(priority: .userInitiated) { [weak self, engine, items] in
             let total = items.count
             var count = 0
@@ -695,7 +736,7 @@ public final class MosaicViewModel: ObservableObject {
                 if Task.isCancelled { break }
                 
                 // Check pause state
-                while engine.isPaused && !Task.isCancelled {
+                while engine.isPaused && !Task.isCancelled && !engine.isCancelled {
                     try? await Task.sleep(nanoseconds: 100_000_000)
                 }
                 if Task.isCancelled { break }
@@ -737,7 +778,7 @@ public final class MosaicViewModel: ObservableObject {
                 
                 // 2. Query SourceCandidateCache in a single batch call upfront
                 let batchQuery = currentChunkMeta.map { (id: $0.item.id, modTime: $0.modTime, fileSize: $0.fileSize) }
-                let cachedHits = SourceCandidateCache.shared.getBatch(items: batchQuery)
+                let cachedHits = SourceCandidateCache.shared.getBatch(items: batchQuery, variant: cacheVariant)
                 
                 var chunkCandidates: [SourceImageCandidate] = []
                 chunkCandidates.reserveCapacity(currentChunk.count)
@@ -767,9 +808,9 @@ public final class MosaicViewModel: ObservableObject {
                                 let item = miss.item
                                 let thumbData: Data?
                                 if item.sourceProviderID == "apple-photos" {
-                                    thumbData = try? await ApplePhotosSource.shared.loadCandidateThumbnail(for: item)
+                                    thumbData = try? await ApplePhotosSource.shared.loadCandidateThumbnail(for: item, tileAspect: tileAspect)
                                 } else if let url = item.originalURL {
-                                    thumbData = loader.loadThumbnail(from: url, targetSize: 16)
+                                    thumbData = loader.loadThumbnail(from: url, targetSize: 16, tileAspect: tileAspect)
                                 } else {
                                     thumbData = nil
                                 }
@@ -793,7 +834,7 @@ public final class MosaicViewModel: ObservableObject {
                     
                     // 4. Batch insert misses into two-tier cache in a single transaction
                     if !newlyDecoded.isEmpty && !Task.isCancelled {
-                        SourceCandidateCache.shared.putBatch(newlyDecoded)
+                        SourceCandidateCache.shared.putBatch(newlyDecoded, variant: cacheVariant)
                     }
                 }
                 
@@ -835,7 +876,7 @@ public final class MosaicViewModel: ObservableObject {
                     let status = "Matching: \(currentCount)/\(total) (\(pct)%) [Cache: \(totalCacheHits) hits, \(hitRate)%] | \(matched)/\(engine.tiles.count) tiles"
                     
                     await MainActor.run { [weak self] in
-                        guard let self = self else { return }
+                        guard let self = self, self.matchingRunID == runID, !self.isStopping else { return }
                         if shouldRefreshCanvas {
                             self.canvasVersion += 1
                         }
@@ -844,7 +885,11 @@ public final class MosaicViewModel: ObservableObject {
                         if matched > 0 {
                             self.averageScore = avgScore
                         }
-                        self.statusMessage = status
+                        // An update that was already in flight when Pause was pressed must not
+                        // overwrite the "Paused" status.
+                        if !self.isPaused {
+                            self.statusMessage = status
+                        }
                     }
                 }
             }
@@ -858,14 +903,26 @@ public final class MosaicViewModel: ObservableObject {
             if finalMisses > 0 {
                 SourceCandidateCache.shared.pruneDiskIfNeeded()
             }
-            
+
+            let wasStopped = Task.isCancelled || engine.isCancelled
+            let processed = count
+
             await MainActor.run { [weak self] in
                 guard let self = self else { return }
+                // A newer run, New Project or Open Project has taken over: leave its state alone.
+                guard self.matchingRunID == runID else { return }
+                self.matchingTask = nil
                 self.isRunning = false
-                self.statusMessage = "Completed! Filled \(finalMatched)/\(finalTotal) tiles (Cache: \(finalHits) hits, \(finalMisses) misses, \(hitRate)% hit rate)."
+                self.isPaused = false
+                self.isStopping = false
                 self.canvasVersion += 1
                 self.updateCacheStatistics()
-                self.sendCompletionNotification(matched: finalMatched, total: finalTotal)
+                if wasStopped {
+                    self.statusMessage = "Stopped after \(processed)/\(total) photos. Filled \(finalMatched)/\(finalTotal) tiles."
+                } else {
+                    self.statusMessage = "Completed! Filled \(finalMatched)/\(finalTotal) tiles (Cache: \(finalHits) hits, \(finalMisses) misses, \(hitRate)% hit rate)."
+                    self.sendCompletionNotification(matched: finalMatched, total: finalTotal)
+                }
             }
         }
     }
@@ -892,6 +949,7 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     public func pauseMatching() {
+        guard isRunning, !isStopping else { return }
         self.isPaused.toggle()
         self.engine?.isPaused = isPaused
         if isPaused {
@@ -900,13 +958,30 @@ public final class MosaicViewModel: ObservableObject {
             statusMessage = "Resuming matching..."
         }
     }
-    
+
+    /// User-initiated stop. The task finishes its in-flight chunk and then resets the run state itself,
+    /// so `isRunning` stays true (and Start stays unavailable) until the engine is no longer being touched.
     public func stopMatching() {
+        guard let task = matchingTask, !isStopping else { return }
+        task.cancel()
+        engine?.isCancelled = true
+        engine?.isPaused = false
+        isPaused = false
+        isStopping = true
+        statusMessage = "Stopping..."
+    }
+
+    /// Drops the current run immediately, for New/Open Project where the engine is about to be replaced.
+    /// The old task keeps a reference to the old engine and its completion is ignored via `matchingRunID`.
+    private func abandonMatching() {
         matchingTask?.cancel()
         engine?.isCancelled = true
+        engine?.isPaused = false
+        matchingTask = nil
+        matchingRunID += 1
         isRunning = false
         isPaused = false
-        statusMessage = "Stopped"
+        isStopping = false
     }
     
     // MARK: - Canvas Preview Refresh
@@ -942,6 +1017,11 @@ public final class MosaicViewModel: ObservableObject {
     // MARK: - Single-Tile Substitution
     public func findSubstitute(for tile: MosaicTile) {
         guard let engine = self.engine else { return }
+        // The engine's tile assignments are not safe to mutate from two places at once.
+        guard !isRunning else {
+            statusMessage = "Stop matching before substituting tiles."
+            return
+        }
         let tileIndex = tile.geometry.tileIndex
         var excluded = tileExcludedIdentifiers[tileIndex] ?? Set<String>()
         if let currentID = tile.bestImageIdentifier {
@@ -975,12 +1055,21 @@ public final class MosaicViewModel: ObservableObject {
     
     public func manuallySubstitute(tile: MosaicTile, imageURL: URL) {
         guard let engine = self.engine else { return }
-        let score = engine.manuallyAssignImage(from: imageURL, to: tile)
-        if score != nil {
-            self.canvasVersion += 1
-            let inspected = self.selectedTile
-            self.selectedTile = nil
-            self.selectedTile = inspected
+        guard !isRunning else {
+            statusMessage = "Stop matching before substituting tiles."
+            return
+        }
+        // Decoding the dropped image can take tens of milliseconds (HEIC/RAW): keep it off the main thread.
+        Task.detached(priority: .userInitiated) { [weak self, engine, tile] in
+            let score = engine.manuallyAssignImage(from: imageURL, to: tile)
+            guard score != nil else { return }
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
+                self.canvasVersion += 1
+                let inspected = self.selectedTile
+                self.selectedTile = nil
+                self.selectedTile = inspected
+            }
         }
     }
     
@@ -1136,12 +1225,10 @@ public final class MosaicViewModel: ObservableObject {
             statusMessage = "Cannot create new project while export is in progress."
             return
         }
-        matchingTask?.cancel()
+        abandonMatching()
         tilePrepTask?.cancel()
         sourcesScanTask?.cancel()
         isLoadingProject = false
-        isRunning = false
-        isPaused = false
         engine = nil
         targetImageURL = nil
         targetCGImage = nil
@@ -1396,7 +1483,7 @@ public final class MosaicViewModel: ObservableObject {
             statusMessage = "Cannot open project while an operation is in progress."
             return
         }
-        self.stopMatching()
+        self.abandonMatching()
         self.tilePrepTask?.cancel()
         self.sourcesScanTask?.cancel()
         self.isLoadingProject = true
@@ -1485,6 +1572,7 @@ public final class MosaicViewModel: ObservableObject {
                     case "colorRange": return .colorRange
                     case "variance": return .variance
                     case "wholeCanvas": return .wholeCanvas
+            case "adaptive": return .adaptive
                     default: return .juliaRange
                     }
                 }()
@@ -1574,6 +1662,8 @@ public final class MosaicViewModel: ObservableObject {
                     return FileManager.default.fileExists(atPath: path) ? url : nil
                 }
                 
+                // Matches were set directly on tiles; rebuild the reuse index from them.
+                newEngine.rebuildAssignmentIndex()
                 let finalRestoredCount = restoredCount
                 await MainActor.run { [weak self, finalRestoredCount] in
                     guard let self = self else { return }

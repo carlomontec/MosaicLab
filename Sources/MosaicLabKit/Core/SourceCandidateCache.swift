@@ -142,20 +142,28 @@ public final class SourceCandidateCache: @unchecked Sendable {
     
     // MARK: - Public Retrieval & Storage
     
+    /// Storage key for a photo prepared in a given way. The variant names everything that changes the
+    /// cached pixels (thumbnail format version, tile aspect ratio), so a project with differently
+    /// shaped tiles never reuses thumbnails cropped for another shape.
+    public static func storageKey(id: String, variant: String) -> String {
+        variant.isEmpty ? id : "\(id)|\(variant)"
+    }
+    
     /// Retrieves a candidate from L1 RAM or L2 Disk cache if modification date & size match.
-    public func get(identifier: String, modTime: TimeInterval, fileSize: Int64) -> SourceImageCandidate? {
+    public func get(identifier: String, modTime: TimeInterval, fileSize: Int64, variant: String = "") -> SourceImageCandidate? {
         let now = ProcessInfo.processInfo.systemUptime
+        let key = Self.storageKey(id: identifier, variant: variant)
         
         // 1. Check L1 RAM Cache (< 0.001 ms)
         let ramCandidate: SourceImageCandidate? = withRAMLock {
-            if var entry = memoryCache[identifier] {
+            if var entry = memoryCache[key] {
                 if abs(entry.modTime - modTime) < 1.0 && entry.fileSize == fileSize {
                     entry.lastAccess = now
-                    memoryCache[identifier] = entry
+                    memoryCache[key] = entry
                     return entry.candidate
                 } else {
                     // Outdated entry
-                    memoryCache.removeValue(forKey: identifier)
+                    memoryCache.removeValue(forKey: key)
                 }
             }
             return nil
@@ -177,7 +185,7 @@ public final class SourceCandidateCache: @unchecked Sendable {
             sqlite3_clear_bindings(stmt)
         }
         
-        sqlite3_bind_text(stmt, 1, identifier, -1, SQLITE_TRANSIENT)
+        sqlite3_bind_text(stmt, 1, key, -1, SQLITE_TRANSIENT)
         
         if sqlite3_step(stmt) == SQLITE_ROW {
             let rowModTime = sqlite3_column_double(stmt, 1)
@@ -202,7 +210,7 @@ public final class SourceCandidateCache: @unchecked Sendable {
                 
                 // Promote to L1 RAM cache
                 withRAMLock {
-                    memoryCache[identifier] = MemoryEntry(
+                    memoryCache[key] = MemoryEntry(
                         candidate: candidate,
                         modTime: modTime,
                         fileSize: fileSize,
@@ -219,7 +227,8 @@ public final class SourceCandidateCache: @unchecked Sendable {
     }
     
     /// Batch retrieves candidates from L1 RAM or L2 Disk cache matching modification date & size.
-    public func getBatch(items: [(id: String, modTime: TimeInterval, fileSize: Int64)]) -> [String: SourceImageCandidate] {
+    /// Results are keyed by the photo id (not the storage key).
+    public func getBatch(items: [(id: String, modTime: TimeInterval, fileSize: Int64)], variant: String = "") -> [String: SourceImageCandidate] {
         guard !items.isEmpty else { return [:] }
         var results: [String: SourceImageCandidate] = [:]
         results.reserveCapacity(items.count)
@@ -232,13 +241,14 @@ public final class SourceCandidateCache: @unchecked Sendable {
         // 1. Fast L1 RAM lookup under os_unfair_lock
         withRAMLock {
             for item in items {
-                if var entry = memoryCache[item.id] {
+                let key = Self.storageKey(id: item.id, variant: variant)
+                if var entry = memoryCache[key] {
                     if abs(entry.modTime - item.modTime) < 1.0 && entry.fileSize == item.fileSize {
                         entry.lastAccess = now
-                        memoryCache[item.id] = entry
+                        memoryCache[key] = entry
                         results[item.id] = entry.candidate
                     } else {
-                        memoryCache.removeValue(forKey: item.id)
+                        memoryCache.removeValue(forKey: key)
                         l1Misses.append(item)
                     }
                 } else {
@@ -264,7 +274,7 @@ public final class SourceCandidateCache: @unchecked Sendable {
             sqlite3_reset(stmt)
             sqlite3_clear_bindings(stmt)
             
-            sqlite3_bind_text(stmt, 1, item.id, -1, SQLITE_TRANSIENT)
+            sqlite3_bind_text(stmt, 1, Self.storageKey(id: item.id, variant: variant), -1, SQLITE_TRANSIENT)
             
             if sqlite3_step(stmt) == SQLITE_ROW {
                 let rowModTime = sqlite3_column_double(stmt, 1)
@@ -303,7 +313,7 @@ public final class SourceCandidateCache: @unchecked Sendable {
         if !diskHitsToPromote.isEmpty {
             withRAMLock {
                 for entry in diskHitsToPromote {
-                    memoryCache[entry.candidate.identifier] = entry
+                    memoryCache[Self.storageKey(id: entry.candidate.identifier, variant: variant)] = entry
                 }
                 pruneMemoryCacheIfNeeded()
             }
@@ -313,9 +323,9 @@ public final class SourceCandidateCache: @unchecked Sendable {
     }
     
     /// Stores a preprocessed candidate in both L1 RAM and L2 Disk cache.
-    public func put(_ candidate: SourceImageCandidate, modTime: TimeInterval, fileSize: Int64) {
+    public func put(_ candidate: SourceImageCandidate, modTime: TimeInterval, fileSize: Int64, variant: String = "") {
         let now = ProcessInfo.processInfo.systemUptime
-        let id = candidate.identifier
+        let id = Self.storageKey(id: candidate.identifier, variant: variant)
         
         // 1. Put in L1 RAM
         withRAMLock {
@@ -353,14 +363,14 @@ public final class SourceCandidateCache: @unchecked Sendable {
     }
     
     /// Stores a batch of preprocessed candidates in both L1 RAM and L2 Disk cache wrapped in a single SQLite transaction.
-    public func putBatch(_ candidates: [(candidate: SourceImageCandidate, modTime: TimeInterval, fileSize: Int64)]) {
+    public func putBatch(_ candidates: [(candidate: SourceImageCandidate, modTime: TimeInterval, fileSize: Int64)], variant: String = "") {
         guard !candidates.isEmpty else { return }
         let now = ProcessInfo.processInfo.systemUptime
         
         // 1. Put in L1 RAM
         withRAMLock {
             for item in candidates {
-                memoryCache[item.candidate.identifier] = MemoryEntry(
+                memoryCache[Self.storageKey(id: item.candidate.identifier, variant: variant)] = MemoryEntry(
                     candidate: item.candidate,
                     modTime: item.modTime,
                     fileSize: item.fileSize,
@@ -382,7 +392,7 @@ public final class SourceCandidateCache: @unchecked Sendable {
             sqlite3_reset(stmt)
             sqlite3_clear_bindings(stmt)
             
-            let id = item.candidate.identifier
+            let id = Self.storageKey(id: item.candidate.identifier, variant: variant)
             sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT)
             sqlite3_bind_text(stmt, 2, item.candidate.url.absoluteString, -1, SQLITE_TRANSIENT)
             sqlite3_bind_double(stmt, 3, item.modTime)

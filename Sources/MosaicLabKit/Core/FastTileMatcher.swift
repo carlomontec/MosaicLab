@@ -64,8 +64,8 @@ public final class FastTileMatcher {
         let chunks = max(1, coreCount)
         let chunk = (n + chunks - 1) / chunks
         
-        let isRGB = metric == .rgb
         let isMono = metric == .monochrome
+        let lumaR: Float = 0.2126, lumaG: Float = 0.7152, lumaB: Float = 0.0722
         
         var results = [[FastMatchResult]](repeating: [], count: n)
         let resultsLock = NSLock()
@@ -78,7 +78,9 @@ public final class FastTileMatcher {
             DispatchQueue.concurrentPerform(iterations: chunks) { ch in
                 let startTile = ch * chunk
                 let endTile = min(n, startTile + chunk)
-                
+                // With fewer tiles than cores the trailing chunks are empty (start can exceed n).
+                guard startTile < endTile else { return }
+
                 var localResults = [[FastMatchResult]](repeating: [], count: endTile - startTile)
                 
                 for t in startTile..<endTile {
@@ -90,10 +92,6 @@ public final class FastTileMatcher {
                     let full = store.isFullyOpaque[t]
                     
                     let tb = store.tBlk.advanced(by: t * 48)
-                    let tr = store.tR.advanced(by: t * 256)
-                    let tg = store.tG.advanced(by: t * 256)
-                    let tb_channel = store.tB.advanced(by: t * 256)
-                    let tw = store.tW.advanced(by: t * 256)
                     let tEd = store.edgeDescriptors[t]
                     
                     var topMatches = [FastMatchResult]()
@@ -107,13 +105,20 @@ public final class FastTileMatcher {
                             let dG = UnsafeRawPointer(tb + 16).loadUnaligned(as: SIMD16<Float>.self) - UnsafeRawPointer(cb + 16).loadUnaligned(as: SIMD16<Float>.self)
                             let dB = UnsafeRawPointer(tb + 32).loadUnaligned(as: SIMD16<Float>.self) - UnsafeRawPointer(cb + 32).loadUnaligned(as: SIMD16<Float>.self)
                             
-                            let lb: Float
+                            // Kept as small typed steps: long SIMD expressions with literals are
+                            // too slow for older Swift compilers to type-check.
+                            var blockSq: SIMD16<Float>
                             if isMono {
-                                let dY = 0.2126 * dR + 0.7152 * dG + 0.0722 * dB
-                                lb = (dY * dY).sum() * 16.0 * inv * ef
+                                var dY: SIMD16<Float> = lumaR * dR
+                                dY += lumaG * dG
+                                dY += lumaB * dB
+                                blockSq = dY * dY
                             } else {
-                                lb = (lbScale * (dR * dR + dB * dB) + gScale * dG * dG).sum() * 16.0 * inv * ef
+                                let rb: SIMD16<Float> = dR * dR + dB * dB
+                                blockSq = lbScale * rb
+                                blockSq += gScale * (dG * dG)
                             }
+                            let lb: Float = blockSq.sum() * 16.0 * inv * ef
                             
                             let candidateLimit = min(bs, topMatches.last?.score ?? bs)
                             if keepTopK == 1 {
@@ -123,42 +128,13 @@ public final class FastTileMatcher {
                             }
                         }
                         
-                        let cr = cRBuf.baseAddress!.advanced(by: c * 256)
-                        let cg = cGBuf.baseAddress!.advanced(by: c * 256)
-                        let cbb = cBBuf.baseAddress!.advanced(by: c * 256)
-                        
-                        var acc = SIMD16<Float>(repeating: 0)
-                        var k = 0
-                        while k < 256 {
-                            let r1 = UnsafeRawPointer(tr + k).loadUnaligned(as: SIMD16<Float>.self)
-                            let g1 = UnsafeRawPointer(tg + k).loadUnaligned(as: SIMD16<Float>.self)
-                            let b1 = UnsafeRawPointer(tb_channel + k).loadUnaligned(as: SIMD16<Float>.self)
-                            let w  = UnsafeRawPointer(tw + k).loadUnaligned(as: SIMD16<Float>.self)
-                            
-                            let r2 = UnsafeRawPointer(cr + k).loadUnaligned(as: SIMD16<Float>.self)
-                            let g2 = UnsafeRawPointer(cg + k).loadUnaligned(as: SIMD16<Float>.self)
-                            let b2 = UnsafeRawPointer(cbb + k).loadUnaligned(as: SIMD16<Float>.self)
-                            
-                            let dr = r1 - r2
-                            let dg = g1 - g2
-                            let db = b1 - b2
-                            
-                            if isRGB {
-                                acc += w * (dr * dr + dg * dg + db * db)
-                            } else if isMono {
-                                let y1 = 0.2126 * r1 + 0.7152 * g1 + 0.0722 * b1
-                                let y2 = 0.2126 * r2 + 0.7152 * g2 + 0.0722 * b2
-                                let dy = y1 - y2
-                                acc += w * (dy * dy)
-                            } else {
-                                // riemersma
-                                let ravg = (r1 + r2) * (0.5 / 255.0)
-                                acc += w * ((2.0 + ravg) * dr * dr + 4.0 * dg * dg + (3.0 - ravg) * db * db)
-                            }
-                            k += 16
-                        }
-                        
-                        var s = min(1.0, acc.sum() * inv)
+                        var s = exactScore(
+                            store: store, tile: t,
+                            cr: cRBuf.baseAddress!.advanced(by: c * 256),
+                            cg: cGBuf.baseAddress!.advanced(by: c * 256),
+                            cb: cBBuf.baseAddress!.advanced(by: c * 256),
+                            metric: metric
+                        )
                         if e > 0 {
                             s = ef * s + e * MosaicCompareEdgeDescriptors(tEd, cEdge[c])
                         }
@@ -190,5 +166,100 @@ public final class FastTileMatcher {
         }}}}}
         
         return results
+    }
+    
+    /// The color score (0 = identical, 1 = maximally different) of one tile against one candidate,
+    /// given as planar 0...255 channels. This is the single implementation of every color metric;
+    /// batch matching, substitution and manual assignment all score through it.
+    @inline(__always)
+    static func exactScore(
+        store: PlanarTileStore, tile t: Int,
+        cr: UnsafePointer<Float>, cg: UnsafePointer<Float>, cb: UnsafePointer<Float>,
+        metric: MosaicColorMetric
+    ) -> Float {
+        let tr = store.tR.advanced(by: t * 256)
+        let tg = store.tG.advanced(by: t * 256)
+        let tb = store.tB.advanced(by: t * 256)
+        let tw = store.tW.advanced(by: t * 256)
+        // One loop per metric so the metric is chosen once, not per pixel block.
+        @inline(__always) func load(_ p: UnsafePointer<Float>, _ k: Int) -> SIMD16<Float> {
+            UnsafeRawPointer(p + k).loadUnaligned(as: SIMD16<Float>.self)
+        }
+        // Written as small, explicitly typed steps: long SIMD expressions mixing literals are too
+        // slow for older Swift compilers (Xcode 16) to type-check.
+        var acc = SIMD16<Float>(repeating: 0)
+        switch metric {
+        case .rgb:
+            for k in stride(from: 0, to: 256, by: 16) {
+                let dr: SIMD16<Float> = load(tr, k) - load(cr, k)
+                let dg: SIMD16<Float> = load(tg, k) - load(cg, k)
+                let db: SIMD16<Float> = load(tb, k) - load(cb, k)
+                var sq: SIMD16<Float> = dr * dr
+                sq += dg * dg
+                sq += db * db
+                acc += load(tw, k) * sq
+            }
+        case .monochrome:
+            let kR: Float = 0.2126, kG: Float = 0.7152, kB: Float = 0.0722
+            for k in stride(from: 0, to: 256, by: 16) {
+                var dy: SIMD16<Float> = kR * (load(tr, k) - load(cr, k))
+                dy += kG * (load(tg, k) - load(cg, k))
+                dy += kB * (load(tb, k) - load(cb, k))
+                acc += load(tw, k) * (dy * dy)
+            }
+        case .riemersma:
+            let halfPer255: Float = 0.5 / 255.0
+            let two: Float = 2.0, three: Float = 3.0, four: Float = 4.0
+            for k in stride(from: 0, to: 256, by: 16) {
+                let r1 = load(tr, k), r2 = load(cr, k)
+                let dr: SIMD16<Float> = r1 - r2
+                let dg: SIMD16<Float> = load(tg, k) - load(cg, k)
+                let db: SIMD16<Float> = load(tb, k) - load(cb, k)
+                // Redmean weighting: red/blue weights shift with the mean red level.
+                let ravg: SIMD16<Float> = (r1 + r2) * halfPer255
+                let redWeight: SIMD16<Float> = ravg + two
+                let blueWeight: SIMD16<Float> = three - ravg
+                var d: SIMD16<Float> = redWeight * (dr * dr)
+                d += four * (dg * dg)
+                d += blueWeight * (db * db)
+                acc += load(tw, k) * d
+            }
+        }
+        return min(1.0, acc.sum() * store.invNorm[t])
+    }
+    
+    /// Exact scores of one tile against each candidate (edge term included, no pruning, no
+    /// constraints). Used for single-tile work such as Find Substitute and manual assignment.
+    public static func scores(
+        store: PlanarTileStore,
+        tile t: Int,
+        candidates: [SourceImageCandidate],
+        metric: MosaicColorMetric
+    ) -> [Float] {
+        let e = store.effectiveEdgeWeight[t]
+        var cR = [Float](repeating: 0, count: 256)
+        var cG = cR
+        var cB = cR
+        return candidates.map { cand in
+            cand.thumbnailPixels.withUnsafeBytes { raw in
+                let px = raw.bindMemory(to: UInt8.self)
+                for p in 0..<256 {
+                    cR[p] = Float(px[p * 4])
+                    cG[p] = Float(px[p * 4 + 1])
+                    cB[p] = Float(px[p * 4 + 2])
+                }
+            }
+            var s = cR.withUnsafeBufferPointer { r in
+                cG.withUnsafeBufferPointer { g in
+                    cB.withUnsafeBufferPointer { b in
+                        exactScore(store: store, tile: t, cr: r.baseAddress!, cg: g.baseAddress!, cb: b.baseAddress!, metric: metric)
+                    }
+                }
+            }
+            if e > 0 {
+                s = (1 - e) * s + e * MosaicCompareEdgeDescriptors(store.edgeDescriptors[t], cand.edgeDescriptor)
+            }
+            return s
+        }
     }
 }

@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import ImageIO
+import os
 
 /// Immutable pre-rasterized tile snippet representation for thread-safe concurrent evaluation
 public struct PreparedTile: Sendable {
@@ -47,8 +48,17 @@ public final class MosaicEngine: @unchecked Sendable {
     /// O(K) spatial location tracking: maps candidate identifier to set of assigned tile indices
     private var candidateTileLocations: [String: Set<Int>] = [:]
     
-    public var isCancelled: Bool = false
-    public var isPaused: Bool = false
+    /// Run-control flags are written from the main thread and read from matching worker threads,
+    /// so they live behind a lock instead of being plain stored properties.
+    private let runFlags = OSAllocatedUnfairLock(initialState: (cancelled: false, paused: false))
+    public var isCancelled: Bool {
+        get { runFlags.withLock { $0.cancelled } }
+        set { runFlags.withLock { $0.cancelled = newValue } }
+    }
+    public var isPaused: Bool {
+        get { runFlags.withLock { $0.paused } }
+        set { runFlags.withLock { $0.paused = newValue } }
+    }
     public var edgeWeight: Float = 0.0 {
         didSet {
             if edgeWeight != oldValue {
@@ -65,6 +75,22 @@ public final class MosaicEngine: @unchecked Sendable {
     
     /// Optional callback called on match updates (for live GUI rendering).
     public var onTileUpdated: ((_ tileIndex: Int) -> Void)?
+    
+    /// Width / height of the tiles. Every tile shares it: grid cells, quadtree splits (halving keeps
+    /// the ratio) and whole-canvas quadtrees alike. Candidate photos are cropped to this ratio.
+    public var tileAspect: CGFloat {
+        guard let b = tiles.first?.geometry.bounds, b.width > 0, b.height > 0 else { return 1.0 }
+        return b.width / b.height
+    }
+    
+    /// Version of the candidate-thumbnail format. Bump it whenever candidate preparation changes so
+    /// stale cached thumbnails are not reused.
+    public static let candidateFormatVersion = 2
+    
+    /// Candidate cache variant for this engine's tile shape (see `SourceCandidateCache.storageKey`).
+    public var candidateCacheVariant: String {
+        "v\(Self.candidateFormatVersion)-a\(Int((tileAspect * 1000).rounded()))"
+    }
     
     public init(
         shapeType: MosaicShapeType,
@@ -206,9 +232,7 @@ public final class MosaicEngine: @unchecked Sendable {
     /// Clears existing match results from all tiles without regenerating geometries.
     public func resetMatches() {
         for tile in tiles {
-            tile.bestImageURL = nil
-            tile.bestImageIdentifier = nil
-            tile.bestScore = 1.0
+            tile.assignment = MosaicTile.Assignment()
         }
         candidateUsageCounts.removeAll(keepingCapacity: true)
         candidateTileLocations.removeAll(keepingCapacity: true)
@@ -280,7 +304,6 @@ public final class MosaicEngine: @unchecked Sendable {
         allMatches.sort { $0.score < $1.score }
         
         var anyUpdated = false
-        let minDistSq = minDistance * minDistance
         var winnerURLs: Set<URL> = []
         
         for match in allMatches {
@@ -291,45 +314,9 @@ public final class MosaicEngine: @unchecked Sendable {
             
             let cand = candidates[match.candidateIndex]
             
-            // Check reuse count in O(1)
-            if maxReuse > 0 {
-                let currentUses = candidateUsageCounts[cand.identifier] ?? 0
-                if currentUses >= maxReuse {
-                    continue
-                }
-            }
+            if !placementAllowed(cand.identifier, at: match.tileIndex) { continue }
             
-            // Check minimum distance constraint in O(K)
-            if minDistance > 0, let assignedTileIndices = candidateTileLocations[cand.identifier] {
-                let gx = tile.geometry.gridX
-                let gy = tile.geometry.gridY
-                var tooClose = false
-                for otherIdx in assignedTileIndices {
-                    let otherTile = tiles[otherIdx]
-                    let dx = otherTile.geometry.gridX - gx
-                    let dy = otherTile.geometry.gridY - gy
-                    if (dx * dx + dy * dy) < minDistSq {
-                        tooClose = true
-                        break
-                    }
-                }
-                if tooClose { continue }
-            }
-            
-            // Update tile match
-            if let oldID = tile.bestImageIdentifier {
-                candidateUsageCounts[oldID, default: 1] -= 1
-                candidateTileLocations[oldID]?.remove(match.tileIndex)
-            }
-            tile.bestScore = match.score
-            tile.bestImageIdentifier = cand.identifier
-            tile.bestImageURL = cand.url
-            candidateUsageCounts[cand.identifier, default: 0] += 1
-            if candidateTileLocations[cand.identifier] == nil {
-                candidateTileLocations[cand.identifier] = []
-            }
-            candidateTileLocations[cand.identifier]?.insert(match.tileIndex)
-            
+            assign(tileIndex: match.tileIndex, identifier: cand.identifier, url: cand.url, score: match.score)
             winnerURLs.insert(cand.url)
             anyUpdated = true
             onTileUpdated?(match.tileIndex)
@@ -345,6 +332,61 @@ public final class MosaicEngine: @unchecked Sendable {
         }
         
         return anyUpdated
+    }
+    
+    // MARK: - Assignment bookkeeping
+    
+    /// The single place a tile's match changes, keeping the reuse counts and placement index used by
+    /// `maxReuse` / `minDistance` in sync with the tiles.
+    private func assign(tileIndex: Int, identifier: String, url: URL, score: Float) {
+        let tile = tiles[tileIndex]
+        if let oldID = tile.bestImageIdentifier {
+            removeUsage(of: oldID, at: tileIndex)
+        }
+        tile.assignment = MosaicTile.Assignment(score: score, identifier: identifier, url: url)
+        candidateUsageCounts[identifier, default: 0] += 1
+        candidateTileLocations[identifier, default: []].insert(tileIndex)
+    }
+    
+    private func removeUsage(of identifier: String, at tileIndex: Int) {
+        guard candidateTileLocations[identifier]?.remove(tileIndex) != nil else { return }
+        let remaining = (candidateUsageCounts[identifier] ?? 1) - 1
+        if remaining > 0 {
+            candidateUsageCounts[identifier] = remaining
+        } else {
+            candidateUsageCounts.removeValue(forKey: identifier)
+            candidateTileLocations.removeValue(forKey: identifier)
+        }
+    }
+    
+    /// Recomputes the reuse index from the tiles. Call after setting matches directly on tiles
+    /// (for example when restoring a saved project).
+    public func rebuildAssignmentIndex() {
+        candidateUsageCounts.removeAll(keepingCapacity: true)
+        candidateTileLocations.removeAll(keepingCapacity: true)
+        for (index, tile) in tiles.enumerated() {
+            guard let id = tile.bestImageIdentifier else { continue }
+            candidateUsageCounts[id, default: 0] += 1
+            candidateTileLocations[id, default: []].insert(index)
+        }
+    }
+    
+    /// Whether placing `identifier` on `tileIndex` respects `maxReuse` and `minDistance`,
+    /// ignoring the tile's own current match.
+    private func placementAllowed(_ identifier: String, at tileIndex: Int) -> Bool {
+        let others = (candidateTileLocations[identifier] ?? []).subtracting([tileIndex])
+        if maxReuse > 0 && others.count >= maxReuse { return false }
+        if minDistance > 0 {
+            let g = tiles[tileIndex].geometry
+            let minDistSq = minDistance * minDistance
+            for other in others {
+                let o = tiles[other].geometry
+                let dx = o.gridX - g.gridX
+                let dy = o.gridY - g.gridY
+                if dx * dx + dy * dy < minDistSq { return false }
+            }
+        }
+        return true
     }
     
     /// Processes an image candidate and tests it against all tiles. Returns true if any tile was updated.
@@ -371,154 +413,87 @@ public final class MosaicEngine: @unchecked Sendable {
         return candidateStore[path] != nil
     }
     
-    /// Finds the best alternative candidate photo for a specific tile, excluding currently assigned or rejected identifiers.
-    /// Runs instantaneously (< 10 ms) over in-memory cached candidates.
+    /// The planar tile store for the current metric and edge weight, built on demand.
+    private func currentStore() -> PlanarTileStore? {
+        if planarStore == nil && !tiles.isEmpty {
+            planarStore = PlanarTileStore(tiles: tiles, metric: metric, edgeWeight: edgeWeight)
+        }
+        return planarStore
+    }
+    
+    /// Finds the best alternative photo for one tile among the candidates seen so far, skipping
+    /// `excludedIdentifiers` and anything `maxReuse` / `minDistance` forbid. If none qualifies, the
+    /// photos in `candidateURLs` that were never loaded are loaded and tried as well.
     public func findSubstitute(
         for tile: MosaicTile,
         candidateURLs: [URL],
         excludedIdentifiers: Set<String>
     ) async -> (url: URL, score: Float)? {
-        guard let targetData = tile.targetPixels, let maskData = tile.maskPixels else {
-            return nil
+        let tileIndex = tile.geometry.tileIndex
+        guard let store = currentStore(), tileIndex < store.tileCount else { return nil }
+        let aspect = self.tileAspect
+        
+        func eligible(_ cands: [SourceImageCandidate]) -> [SourceImageCandidate] {
+            cands.filter { !excludedIdentifiers.contains($0.identifier) && placementAllowed($0.identifier, at: tileIndex) }
         }
-        let targetBytes = (targetData as NSData).bytes.assumingMemoryBound(to: UInt8.self)
-        let maskBytes = (maskData as NSData).bytes.assumingMemoryBound(to: UInt8.self)
-        let matcher = MosaicMatcher.shared()
-        
-        var bestScore: Float = Float.infinity
-        var bestURL: URL? = nil
-        var bestID: String? = nil
-        
-        func evaluateCandidate(cand: SourceImageCandidate) {
-            let identifier = cand.identifier
-            if excludedIdentifiers.contains(identifier) { return }
-            
-            // Check max reuse constraint against other tiles
-            if self.maxReuse > 0 {
-                let uses = self.tiles.reduce(0) { count, t in
-                    (t !== tile && t.bestImageIdentifier == identifier) ? count + 1 : count
-                }
-                if uses >= self.maxReuse { return }
-            }
-            
-            // Check min distance constraint against other tiles
-            if self.minDistance > 0 {
-                let gx = tile.geometry.gridX
-                let gy = tile.geometry.gridY
-                let tooClose = self.tiles.contains { otherTile in
-                    guard otherTile !== tile, otherTile.bestImageIdentifier == identifier else { return false }
-                    let dx = otherTile.geometry.gridX - gx
-                    let dy = otherTile.geometry.gridY - gy
-                    return (dx * dx + dy * dy) < (self.minDistance * self.minDistance)
-                }
-                if tooClose { return }
-            }
-            
-            let candidatePixels = (cand.thumbnailPixels as NSData).bytes.assumingMemoryBound(to: UInt8.self)
-            let score = matcher.compareTargetPixels(
-                targetBytes,
-                targetEdgeDesc: tile.edgeDescriptor,
-                candidatePixels: candidatePixels,
-                candidateEdgeDesc: cand.edgeDescriptor,
-                maskPixels: maskBytes,
-                width: 16,
-                height: 16,
-                metric: self.metric,
-                edgeWeight: self.edgeWeight
-            )
-            
-            if score < bestScore {
-                bestScore = score
-                bestURL = cand.url
-                bestID = identifier
-            }
+        func best(of cands: [SourceImageCandidate]) -> (SourceImageCandidate, Float)? {
+            let scores = FastTileMatcher.scores(store: store, tile: tileIndex, candidates: cands, metric: metric)
+            return zip(cands, scores).min { $0.1 < $1.1 }
         }
         
-        // 1. FAST PATH: Evaluate all in-memory candidates immediately (< 5 ms)
-        let inMemoryCandidates = getCachedCandidates()
-        for cand in inMemoryCandidates {
-            evaluateCandidate(cand: cand)
-        }
+        // 1. Candidates already decoded during matching (fast, in memory).
+        var winner = best(of: eligible(getCachedCandidates()))
         
-        // 2. FALLBACK PATH: If candidateStore is empty or has missing URLs, load them
-        if bestURL == nil && !candidateURLs.isEmpty {
+        // 2. Nothing usable yet: decode the photos that were never loaded, then try those.
+        if winner == nil {
             let missingURLs = candidateURLs.filter { !isCandidateCached(path: $0.path) }
-            
             if !missingURLs.isEmpty {
                 let loader = ImageLoader()
                 let concurrency = max(16, ProcessInfo.processInfo.activeProcessorCount * 4)
-                
+                var loaded: [SourceImageCandidate] = []
                 await withTaskGroup(of: SourceImageCandidate?.self) { group in
                     var submitted = 0
                     for url in missingURLs {
-                        if submitted >= concurrency {
-                            if let cand = await group.next() ?? nil {
-                                self.registerCandidate(cand)
-                                evaluateCandidate(cand: cand)
-                            }
+                        if submitted >= concurrency, let cand = await group.next() ?? nil {
+                            loaded.append(cand)
                         }
                         group.addTask {
-                            guard let thumbData = loader.loadThumbnail(from: url, targetSize: 16) else { return nil }
+                            guard let thumbData = loader.loadThumbnail(from: url, targetSize: 16, tileAspect: aspect) else { return nil }
                             return SourceImageCandidate(identifier: url.path, url: url, thumbnailPixels: thumbData)
                         }
                         submitted += 1
                     }
                     for await cand in group {
-                        if let cand = cand {
-                            self.registerCandidate(cand)
-                            evaluateCandidate(cand: cand)
-                        }
+                        if let cand = cand { loaded.append(cand) }
                     }
                 }
+                loaded.forEach(registerCandidate)
+                winner = best(of: eligible(loaded))
             }
         }
         
-        guard let winnerURL = bestURL, let winnerID = bestID else {
-            return nil
-        }
-        
-        tile.bestScore = bestScore
-        tile.bestImageIdentifier = winnerID
-        tile.bestImageURL = winnerURL
-        MosaicThumbnailCache.shared.preheatThumbnail(for: winnerURL, maxPixelSize: 256)
-        onTileUpdated?(tile.geometry.tileIndex)
-        return (winnerURL, bestScore)
+        guard let (cand, score) = winner else { return nil }
+        assign(tileIndex: tileIndex, identifier: cand.identifier, url: cand.url, score: score)
+        MosaicThumbnailCache.shared.preheatThumbnail(for: cand.url, maxPixelSize: 256)
+        onTileUpdated?(tileIndex)
+        return (cand.url, score)
     }
     
-    /// Manually assigns an arbitrary image URL to a specific tile, computing its match score.
+    /// Manually assigns an arbitrary image file to a tile and returns its match score.
+    /// A manual choice deliberately ignores `maxReuse` / `minDistance`, but still counts toward them.
     public func manuallyAssignImage(from url: URL, to tile: MosaicTile) -> Float? {
-        guard let targetData = tile.targetPixels, let maskData = tile.maskPixels else {
+        let tileIndex = tile.geometry.tileIndex
+        guard let store = currentStore(), tileIndex < store.tileCount,
+              let thumbData = ImageLoader().loadThumbnail(from: url, targetSize: 16, tileAspect: tileAspect) else {
             return nil
         }
-        let loader = ImageLoader()
-        guard let thumbData = loader.loadThumbnail(from: url, targetSize: 16) else {
+        let cand = SourceImageCandidate(identifier: url.path, url: url, thumbnailPixels: thumbData)
+        guard let score = FastTileMatcher.scores(store: store, tile: tileIndex, candidates: [cand], metric: metric).first else {
             return nil
         }
-        
-        let identifier = url.path
-        let cand = SourceImageCandidate(identifier: identifier, url: url, thumbnailPixels: thumbData)
-        let candidatePixels = (cand.thumbnailPixels as NSData).bytes.assumingMemoryBound(to: UInt8.self)
-        let targetBytes = (targetData as NSData).bytes.assumingMemoryBound(to: UInt8.self)
-        let maskBytes = (maskData as NSData).bytes.assumingMemoryBound(to: UInt8.self)
-        
-        let matcher = MosaicMatcher.shared()
-        let score = matcher.compareTargetPixels(
-            targetBytes,
-            targetEdgeDesc: tile.edgeDescriptor,
-            candidatePixels: candidatePixels,
-            candidateEdgeDesc: cand.edgeDescriptor,
-            maskPixels: maskBytes,
-            width: 16,
-            height: 16,
-            metric: self.metric,
-            edgeWeight: self.edgeWeight
-        )
-        
-        tile.bestScore = score
-        tile.bestImageIdentifier = identifier
-        tile.bestImageURL = url
+        assign(tileIndex: tileIndex, identifier: cand.identifier, url: url, score: score)
         MosaicThumbnailCache.shared.preheatThumbnail(for: url, maxPixelSize: 256)
-        onTileUpdated?(tile.geometry.tileIndex)
+        onTileUpdated?(tileIndex)
         return score
     }
 }

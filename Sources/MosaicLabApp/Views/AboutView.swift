@@ -32,7 +32,7 @@ public struct AboutView: View {
                     .font(.title2)
                     .fontWeight(.bold)
                 
-                Text("Version 0.1.0 • Apple Silicon Native")
+                Text("Version 0.2.0 • Apple Silicon Native")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

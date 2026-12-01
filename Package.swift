@@ -41,6 +41,11 @@ let package = Package(
             name: "MosaicLabApp",
             dependencies: ["MosaicLabKit"],
             path: "Sources/MosaicLabApp"
+        ),
+        .testTarget(
+            name: "MosaicLabKitTests",
+            dependencies: ["MosaicLabKit"],
+            path: "Tests/MosaicLabKitTests"
         )
     ],
     swiftLanguageModes: [.v5]

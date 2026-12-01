@@ -3,6 +3,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 import CryptoKit
+import os
 
 /// Thread-safe, memory-bounded, two-tier cache for tile display thumbnails (256px max dimension for Retina sharpness).
 /// L1 RAM: Fast NSCache (evicts under memory pressure).
@@ -16,6 +17,12 @@ public final class MosaicThumbnailCache: @unchecked Sendable {
     
     public let diskCacheURL: URL
     private let fileManager = FileManager.default
+    
+    /// Incremented whenever cached thumbnails are cleared or invalidated, so consumers holding derived
+    /// state (e.g. the canvas compositor's list of failed URLs) know to rebuild it.
+    private let generationLock = OSAllocatedUnfairLock(initialState: 0)
+    public var generation: Int { generationLock.withLock { $0 } }
+    private func bumpGeneration() { generationLock.withLock { $0 += 1 } }
     
     public init() {
         cache.countLimit = 10000
@@ -225,17 +232,20 @@ public final class MosaicThumbnailCache: @unchecked Sendable {
     public func clearTransferred() {
         transferredCache.removeAllObjects()
         sourceStatsCache.removeAllObjects()
+        bumpGeneration()
     }
     
     public func clear() {
         cache.removeAllObjects()
         transferredCache.removeAllObjects()
         sourceStatsCache.removeAllObjects()
+        bumpGeneration()
     }
     
     public func clearDisk() {
         try? fileManager.removeItem(at: diskCacheURL)
         try? fileManager.createDirectory(at: diskCacheURL, withIntermediateDirectories: true)
+        bumpGeneration()
     }
     
     public var diskSizeBytes: Int64 {

@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import os
 
 public final class MosaicTile: @unchecked Sendable {
     public let geometry: MosaicTileGeometry
@@ -13,15 +14,37 @@ public final class MosaicTile: @unchecked Sendable {
     public private(set) var meanB: Float = 0.0
     public private(set) var edgeDescriptor: MosaicEdgeDescriptor
     
-    public var bestScore: Float = 1.0
-    public var bestImageIdentifier: String?
-    public var bestImageURL: URL?
-    
+    /// The tile's current match. Written by the matching thread while the canvas renders on another
+    /// thread, so it is guarded by a lock; use `assignment` to read all three fields consistently.
+    public struct Assignment: Sendable {
+        public var score: Float = 1.0
+        public var identifier: String?
+        public var url: URL?
+    }
+    private let assignmentLock = OSAllocatedUnfairLock(initialState: Assignment())
+
+    public var assignment: Assignment {
+        get { assignmentLock.withLock { $0 } }
+        set { assignmentLock.withLock { $0 = newValue } }
+    }
+    public var bestScore: Float {
+        get { assignmentLock.withLock { $0.score } }
+        set { assignmentLock.withLock { $0.score = newValue } }
+    }
+    public var bestImageIdentifier: String? {
+        get { assignmentLock.withLock { $0.identifier } }
+        set { assignmentLock.withLock { $0.identifier = newValue } }
+    }
+    public var bestImageURL: URL? {
+        get { assignmentLock.withLock { $0.url } }
+        set { assignmentLock.withLock { $0.url = newValue } }
+    }
+
+    /// Lazily computed OKLab statistics of the target snippet (see `targetColorStatistics`).
+    let colorStatsLock = OSAllocatedUnfairLock<ColorStatistics?>(initialState: nil)
+
     public init(geometry: MosaicTileGeometry) {
         self.geometry = geometry
-        self.bestScore = 1.0
-        self.bestImageIdentifier = nil
-        self.bestImageURL = nil
         self.edgeDescriptor = MosaicEdgeDescriptor()
     }
     
@@ -30,7 +53,8 @@ public final class MosaicTile: @unchecked Sendable {
         let bytesPerRow = size * 4
         var buffer = [UInt8](repeating: 0, count: size * bytesPerRow)
         
-        let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
+        // Same color space as candidate thumbnails, so target and photos are compared like for like.
+        let rgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         
         let imgWidth = targetImage.width
