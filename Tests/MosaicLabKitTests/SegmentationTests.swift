@@ -140,6 +140,7 @@ struct SegmentationTests {
         )
         let elapsed = Date().timeIntervalSince(start)
         #expect(tiles.count > 5_000, "expected a dense tree, got \(tiles.count) tiles")
-        #expect(elapsed < 10, "took \(elapsed)s for \(tiles.count) tiles")
+        // Generous so slow CI runners pass; the old quadratic balancing took minutes at this size.
+        #expect(elapsed < 45, "took \(elapsed)s for \(tiles.count) tiles")
     }
 }
