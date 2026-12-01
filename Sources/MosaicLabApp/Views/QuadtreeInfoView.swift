@@ -59,6 +59,17 @@ public struct QuadtreeInfoView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             
+            // Adaptive (default) mode
+            VStack(alignment: .leading, spacing: 6) {
+                Label("Adaptive Mode (Default)", systemImage: "chart.line.downtrend.xyaxis")
+                    .font(.subheadline)
+                    .fontWeight(.semibold)
+                Text("Adaptive repeatedly splits whichever tile most reduces the color error between the mosaic and the picture, measured in the perceptual OKLab color space, until it reaches a tile budget. Detail Sensitivity sets that budget: 0% keeps the base grid, 100% gives about 12× as many tiles. Flat areas stay large, and splits go where they're most visible.")
+                    .font(.callout)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            
             // Real-Time Integral Image
             VStack(alignment: .leading, spacing: 6) {
                 Label("O(1) Constant-Time Variance", systemImage: "bolt.fill")
@@ -126,7 +137,15 @@ public struct QuadtreeInfoView: View {
                         .font(.caption2)
                         .foregroundColor(.secondary.opacity(0.8))
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("3. Klein, A. W., Grant, T., Finkelstein, A., & Salesin, D. H. (2002). Non-photorealistic Virtual Environments. ACM SIGGRAPH, 527–534.")
+                    Text("3. de Berg, M., Cheong, O., van Kreveld, M., & Overmars, M. (2008). Computational Geometry: Algorithms and Applications, ch. 14 (Balanced Quadtrees). Springer.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("4. Sullivan, G. J., & Baker, R. L. (1994). Efficient Quadtree Coding of Images and Video. IEEE Transactions on Image Processing, 3(3), 327–331.")
+                        .font(.caption2)
+                        .foregroundColor(.secondary.opacity(0.8))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("5. Ottosson, B. (2020). A Perceptual Color Space for Image Processing (OKLab).")
                         .font(.caption2)
                         .foregroundColor(.secondary.opacity(0.8))
                         .fixedSize(horizontal: false, vertical: true)

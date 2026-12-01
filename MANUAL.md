@@ -23,6 +23,7 @@ This handbook covers everything from everyday graphical workflows and keyboard s
    - [Step 6: Saving Projects & High-Resolution Export](#step-6-saving-projects--high-resolution-export)
 3. [Adaptive Quadtree Segmentation (Deep Dive)](#3-adaptive-quadtree-segmentation-deep-dive)
    - [The Quadtree Concept](#the-quadtree-concept)
+   - [Adaptive (Error-Driven) — Default](#adaptive-error-driven--default)
    - [Algorithm 1: Whole Canvas Quadtree](#algorithm-1-whole-canvas-quadtree)
    - [Algorithm 2: Julia Extrema Range](#algorithm-2-julia-extrema-range)
    - [Algorithm 3: RGB Color Range](#algorithm-3-rgb-color-range)
@@ -46,7 +47,7 @@ This handbook covers everything from everyday graphical workflows and keyboard s
 
 ## 1. System Architecture & Capabilities
 
-MosaicLab is engineered from the ground up for modern macOS (macOS 14 Sonoma, macOS 15 Sequoia, and newer) on Apple Silicon (M1/M2/M3/M4):
+MosaicLab runs on **macOS 13 Ventura or newer** on Apple Silicon (M1 or newer):
 
 - **Zero UI Freezes**: Target subsampling, tile mask rasterization, and source image evaluation run asynchronously in detached background worker tasks (`Task.detached`), leaving the AppKit/SwiftUI runloop completely unhindered at 60–120 FPS.
 - **Hardware-Accelerated Codecs**: Utilizes Apple's native `ImageIO` framework to read and export modern file formats including **AVIF**, **HEIC/HEIF** (with full hardware EXIF orientation handling), **WebP**, JPEG, PNG, TIFF, and BMP.
@@ -146,6 +147,8 @@ Select from two primary tessellation architectures:
 - Click **Start** (`⌘R`) at the top right to begin matching.
 - **2D Glide & Momentum**: Drag with two fingers on your trackpad to glide across the canvas with native macOS inertia.
 - **Pinch-to-Zoom**: Pinch on the trackpad or hold `⌘` and scroll to zoom smoothly between `25%` and `400%`.
+- **Move Around**: Click and drag anywhere on the mosaic to pan (the cursor shows a hand). A plain click, without dragging, opens the tile inspector.
+- **Tile Outlines**: Toggle the grid button in the bottom bar (`⇧⌘L`) to show or hide outlines on the canvas. It only affects the view; outline width and color are set under *Tile Outlines* in the sidebar.
 - **Compare Slider**: Drag the blend slider at the bottom of the canvas to seamlessly crossfade between the original target photo and the assembled mosaic.
 - **Tile Inspection & Substitution**:
   - Click any tile on the preview canvas to open its detail inspector popover.
@@ -157,9 +160,9 @@ Select from two primary tessellation architectures:
 
 - **Saving (`⌘S`)**: Saves a lightweight `.mosaiclab` package containing image bookmarks, settings, and tile state.
 - **Exporting (`⌘E`)**:
-  - Choose output format: **PNG**, **JPEG**, **TIFF**, **HEIC**, or **AVIF**.
+  - Choose output format: **HEIC**, **AVIF**, **PNG**, or **JPEG**. The sheet only lists formats your Mac can write; AVIF export isn't available on every macOS version, and if it's missing, use HEIC or PNG.
   - Choose resolution: `1×` (Preview), `2×` (Retina), `4×` (Ultra HD / Print), or specify custom pixel width up to 12,000+ pixels.
-  - Toggle and customize border cutlines (width and color: black, white, or clear).
+  - **Include tile outlines**: choose whether the exported image has outlines. It starts out matching the canvas, and you can change it without affecting the canvas.
 
 ---
 
@@ -192,6 +195,44 @@ Traditional photomosaics force an unpleasant compromise:
 |               |               |                               |
 +---------------+---------------+-------------------------------+
 ```
+
+### Adaptive (Error-Driven) — Default
+
+The other algorithms below each ask a yes/no question per tile ("is this region detailed enough to split?") against a fixed threshold. **Adaptive** asks a different question: *of all the tiles on the canvas, which single split would make the mosaic most faithful to the picture?* It keeps answering that until it reaches a tile budget.
+
+**1. Measure how much a split would help.** Each tile is assumed to be represented by its average color, a good approximation of what a 16×16 photo match can reproduce. Splitting a tile into four quadrants replaces one average with four. The improvement is the *between-quadrant sum of squares*:
+
+$$\text{gain}(R) = \sum_{i=1}^{4} n_i \, \lVert \mu_i - \mu \rVert^2$$
+
+where $\mu$ is the tile's mean color, $\mu_i$ the mean of quadrant $i$, and $n_i$ its pixel count. This is exactly the drop in total squared error from splitting, so a large gain means the split captures real structure (an edge, a face, a color change), not just noise.
+
+**2. Measure color like people see it.** Colors are compared in **OKLab** (Ottosson, 2020), a perceptually uniform color space: equal distances look like roughly equal differences, so a split is valued for differences you would actually notice.
+
+**3. Do it fast.** The means come from prefix sums of the OKLab channels (summed-area tables, Crow 1984), so every gain costs a constant number of lookups regardless of tile size.
+
+**4. Spend the budget where it matters most.** All splittable tiles go into a priority queue ordered by gain. MosaicLab repeatedly takes the best one, splits it, and adds its four children to the queue, until the **tile budget** is reached. Splits that exceed *Max Depth*, fall below *Min Tile Size*, or remove almost no error are never taken. That's why a flat image stays at the base grid however high the sensitivity.
+
+**5. Keep transitions smooth.** With *2:1 Balanced Transitions* on, splitting a tile first splits any neighbor that would otherwise end up more than one level coarser, so neighboring tiles never differ by more than a factor of two.
+
+**Detail Sensitivity sets the budget.** In Adaptive mode the slider sets *how many tiles* you get instead of a threshold:
+
+$$\text{budget} = \text{base tiles} \times 4^{\,0.6 \cdot D \cdot s}$$
+
+where $D$ is Max Depth and $s$ the sensitivity (0–1). At 0% you get the base grid; at 100% with depth 3 you get about 12× the base tiles. The tile count is predictable, and the tiles go where they reduce error most.
+
+**Why it behaves well:**
+- It optimizes the quantity that matters (how far the mosaic is from the picture) instead of a proxy like contrast range, so it isn't fooled by a single bright pixel.
+- Larger regions naturally score higher gains for the same color difference, so big visible structures are resolved before tiny texture.
+- One intuitive control (how many tiles) replaces a threshold whose good values change from image to image.
+
+**Background.** Adaptive combines established techniques rather than a new theory. Greedy, priority-ordered splitting by error reduction is a classic of quadtree image coding (Sullivan & Baker, 1994). The between-group sum of squares is the same criterion Ward (1963) used for hierarchical clustering. OKLab supplies the perceptual color distance, summed-area tables the speed, and balanced quadtrees come from mesh generation (de Berg et al., ch. 14). MosaicLab's contribution is applying them together to photomosaic tiling, with a tile budget controlled by a single slider.
+
+**References**
+- Sullivan, G. J., & Baker, R. L. (1994). Efficient quadtree coding of images and video. *IEEE Transactions on Image Processing*, 3(3), 327–331.
+- Ward, J. H. (1963). Hierarchical grouping to optimize an objective function. *Journal of the American Statistical Association*, 58(301), 236–244.
+- Ottosson, B. (2020). *A perceptual color space for image processing* (OKLab). https://bottosson.github.io/posts/oklab/
+- Crow, F. C. (1984). Summed-area tables for texture mapping. *ACM SIGGRAPH Computer Graphics*, 18(3), 207–212.
+- de Berg, M., Cheong, O., van Kreveld, M., & Overmars, M. (2008). *Computational Geometry: Algorithms and Applications* (3rd ed.), ch. 14, "Quadtrees: Non-Uniform Mesh Generation". Springer.
 
 ### Algorithm 1: Whole Canvas Quadtree
 
@@ -241,7 +282,7 @@ $$\text{Detail} = (1 - \alpha) \cdot \frac{\|\nabla Y\|}{M_{\max}} + \alpha \cdo
 | :--- | :--- | :--- |
 | **Base Grid** | 10×10 to 80×80 | Starting coarse grid before adaptive subdivision (ignored in Whole Canvas mode). |
 | **Max Depth** | 1 to 5 levels | Maximum subdivision depth ($2^D$ factor, up to $32\times$ smaller than base tiles). |
-| **Detail Sensitivity** | 0% to 100% | Sensitivity slider. Calibrated so 0% (far left, threshold `0.85`) preserves large base tiles, while 100% (far right, threshold `0.05`) isolates subtle nuances. |
+| **Detail Sensitivity** | 0% to 100% | In **Adaptive** mode: the tile budget, from the base grid at 0% to about 12× the base tiles at 100% (depth 3). In the other modes: a split threshold, calibrated so 0% (threshold `0.85`) preserves large base tiles while 100% (threshold `0.05`) isolates subtle nuances. |
 | **Min Tile Size Floor** | 4, 8, 16, 24, 32, 48 px | Absolute hardware floor preventing tiles from becoming microscopic unreadable specs. |
 | **2:1 Balanced Transitions**| On / Off | Restricts neighbor depth differences to $\le 1$ level, creating smooth aesthetic transitions. |
 
