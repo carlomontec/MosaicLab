@@ -14,7 +14,9 @@ public final class MosaicRenderer {
         strokeColor: String = "black",
         colorTransferStrength: Float = 0.0,
         isMonochrome: Bool = false,
-        outputURL: URL
+        outputURL: URL,
+        isCancelled: (() -> Bool)? = nil,
+        progress: ((Double) -> Void)? = nil
     ) throws {
         let scale = CGFloat(outputWidth) / mosaicSize.width
         let outputHeight = max(1, Int(mosaicSize.height * scale))
@@ -48,7 +50,11 @@ public final class MosaicRenderer {
         context.scaleBy(x: scale, y: -scale)
         
         // Render each tile with bounded memory footprint
-        for tile in tiles {
+        let totalTiles = tiles.count
+        for (idx, tile) in tiles.enumerated() {
+            if isCancelled?() == true {
+                throw CancellationError()
+            }
             autoreleasepool {
                 context.saveGState()
                 
@@ -131,6 +137,9 @@ public final class MosaicRenderer {
                     context.restoreGState()
                 }
             }
+            if (idx & 15) == 15 || idx == totalTiles - 1 {
+                progress?(Double(idx + 1) / Double(max(1, totalTiles)) * 0.90)
+            }
         }
         
         context.restoreGState()
@@ -167,9 +176,14 @@ public final class MosaicRenderer {
         }
         
         CGImageDestinationAddImage(destination, finalCGImage, exportProperties as CFDictionary)
+        if isCancelled?() == true {
+            throw CancellationError()
+        }
+        progress?(0.95)
         if !CGImageDestinationFinalize(destination) {
             throw NSError(domain: "MosaicRenderer", code: 4, userInfo: [NSLocalizedDescriptionKey: "Failed to write image to \(outputURL.path)"])
         }
+        progress?(1.0)
     }
     
     /// Quickly renders a preview mosaic into an in-memory CGImage (e.g. for QuickLook or UI previews).

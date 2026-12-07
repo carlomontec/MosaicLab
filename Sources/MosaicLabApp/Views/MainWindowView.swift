@@ -31,7 +31,7 @@ public struct MainWindowView: View {
             ToolbarItemGroup(placement: .navigation) {
                 // Open Project
                 Button(action: {
-                    viewModel.openProjectPrompt()
+                    viewModel.requestOpenProjectPrompt()
                 }) {
                     Image(systemName: "folder")
                 }
@@ -119,18 +119,29 @@ public struct MainWindowView: View {
                     Color.black.opacity(0.35)
                         .ignoresSafeArea()
                     
-                    VStack(spacing: 16) {
-                        ProgressView()
-                            .scaleEffect(1.2)
-                        
+                    VStack(spacing: 14) {
                         Text(viewModel.statusMessage)
                             .font(.headline)
                             .multilineTextAlignment(.center)
                         
-                        Text("Please wait while the high-resolution mosaic is being rendered and written to disk.")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                            .multilineTextAlignment(.center)
+                        ProgressView(value: viewModel.exportProgress, total: 1.0)
+                            .progressViewStyle(.linear)
+                        
+                        HStack {
+                            Text("Rendering and writing mosaic to disk...")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                            Spacer()
+                            Text("\(Int(viewModel.exportProgress * 100))%")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundColor(.secondary)
+                        }
+                        
+                        Button("Cancel") {
+                            viewModel.cancelExport()
+                        }
+                        .keyboardShortcut(.cancelAction)
                     }
                     .padding(24)
                     .frame(maxWidth: 360)
@@ -260,6 +271,19 @@ public struct MainWindowView: View {
         } message: {
             let filename = viewModel.currentProjectURL?.lastPathComponent ?? "the file"
             Text("The project file “\(filename)” on disk has previously matched tiles, but your current workspace has regenerated tiles without matches.\n\nOverwriting will replace the file on disk with the current empty grid.")
+        }
+        .alert("Save Changes?", isPresented: $viewModel.showingUnsavedChangesAlert) {
+            Button("Save") {
+                viewModel.saveAndContinuePendingAction()
+            }
+            Button("Don't Save", role: .destructive) {
+                viewModel.discardAndContinuePendingAction()
+            }
+            Button("Cancel", role: .cancel) {
+                viewModel.cancelPendingUnsavedAction()
+            }
+        } message: {
+            Text("Your mosaic has \(viewModel.matchedTilesCount) matched tiles that haven't been saved to a project file.")
         }
     }
 }

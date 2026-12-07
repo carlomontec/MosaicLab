@@ -32,7 +32,7 @@ public struct AboutView: View {
                     .font(.title2)
                     .fontWeight(.bold)
                 
-                Text("Version 0.2.0 • Apple Silicon Native")
+                Text("Version \(Self.appVersionLabel) • Apple Silicon Native")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
@@ -104,6 +104,15 @@ public struct AboutView: View {
         .frame(width: 480)
     }
     
+    private static var appVersionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        if let build = info?["CFBundleVersion"] as? String, !build.isEmpty {
+            return "\(short) (\(build))"
+        }
+        return short
+    }
+
     private func bulletPoint(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Text("•")

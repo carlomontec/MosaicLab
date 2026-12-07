@@ -234,6 +234,19 @@ public final class MosaicViewModel: ObservableObject {
     // Project Disk Safety
     @Published public var hasDiscardedMatchesFromSavedFile: Bool = false
     @Published public var showingOverwriteSavedWarning: Bool = false
+    @Published public var hasUnsavedChanges: Bool = false {
+        didSet {
+            #if os(macOS)
+            NSApplication.shared.windows.first?.isDocumentEdited = hasUnsavedChanges
+            #endif
+        }
+    }
+    @Published public var showingUnsavedChangesAlert: Bool = false
+    private var pendingUnsavedAction: (() -> Void)?
+    
+    // Recent Projects
+    @Published public var recentProjectURLs: [URL] = []
+    private let recentProjectsKey = "mosaiclab_recent_projects"
     
     // Memory Estimation
     @Published public var estimatedRAMText: String = "0 MB"
@@ -327,7 +340,9 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var exportIsCustom: Bool = false
     @Published public var exportFormat: String = "HEIC"
     @Published public var isExporting: Bool = false
+    @Published public var exportProgress: Double = 0.0
     @Published public var exportErrorMessage: String?
+    private var exportTask: Task<Void, Never>?
     @Published public var isLoadingProject: Bool = false
     @Published public var loadingProjectName: String = ""
     @Published public var projectLoadingLogs: [String] = []
@@ -355,7 +370,54 @@ public final class MosaicViewModel: ObservableObject {
         if self.photosAuthStatus == .authorized || self.photosAuthStatus == .limited {
             self.availableAlbums = ApplePhotosSource.shared.fetchAvailableAlbums()
         }
+        loadRecentProjects()
         updateCacheStatistics()
+    }
+    
+    // MARK: - Recent Projects
+    private func loadRecentProjects() {
+        let paths = UserDefaults.standard.stringArray(forKey: recentProjectsKey) ?? []
+        let valid = paths
+            .map { URL(fileURLWithPath: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        self.recentProjectURLs = Array(valid.prefix(10))
+    }
+    
+    public func recordRecentProject(_ url: URL) {
+        let standardized = url.standardizedFileURL
+        var updated = recentProjectURLs.filter { $0.standardizedFileURL.path != standardized.path }
+        updated.insert(standardized, at: 0)
+        if updated.count > 10 {
+            updated = Array(updated.prefix(10))
+        }
+        recentProjectURLs = updated
+        UserDefaults.standard.set(updated.map { $0.path }, forKey: recentProjectsKey)
+        #if os(macOS)
+        NSDocumentController.shared.noteNewRecentDocumentURL(standardized)
+        #endif
+    }
+    
+    public func clearRecentProjects() {
+        recentProjectURLs = []
+        UserDefaults.standard.removeObject(forKey: recentProjectsKey)
+        #if os(macOS)
+        NSDocumentController.shared.clearRecentDocuments(nil)
+        #endif
+    }
+    
+    // MARK: - Canvas Zoom Helpers
+    public func zoomIn() {
+        zoomScale = min(4.0, zoomScale + 0.25)
+    }
+    
+    public func zoomOut() {
+        zoomScale = max(0.25, zoomScale - 0.25)
+    }
+    
+    public func zoomToFit() {
+        zoomScale = 1.0
+        panOffset = .zero
+        dragBaseOffset = .zero
     }
     
     public var canStart: Bool {
@@ -928,6 +990,9 @@ public final class MosaicViewModel: ObservableObject {
                 self.isStopping = false
                 self.canvasVersion += 1
                 self.updateCacheStatistics()
+                if finalMatched > 0 {
+                    self.hasUnsavedChanges = true
+                }
                 if wasStopped {
                     self.statusMessage = "Stopped after \(processed)/\(total) photos. Filled \(finalMatched)/\(finalTotal) tiles."
                 } else {
@@ -1054,6 +1119,7 @@ public final class MosaicViewModel: ObservableObject {
                 guard let self = self else { return }
                 self.isFindingSubstitute = false
                 if result != nil {
+                    self.hasUnsavedChanges = true
                     self.canvasVersion += 1
                     // Re-trigger SwiftUI state update for the popover
                     let inspected = self.selectedTile
@@ -1076,6 +1142,7 @@ public final class MosaicViewModel: ObservableObject {
             guard score != nil else { return }
             await MainActor.run { [weak self] in
                 guard let self = self else { return }
+                self.hasUnsavedChanges = true
                 self.canvasVersion += 1
                 let inspected = self.selectedTile
                 self.selectedTile = nil
@@ -1093,6 +1160,7 @@ public final class MosaicViewModel: ObservableObject {
         guard let engine = self.engine else { return }
         
         self.isExporting = true
+        self.exportProgress = 0.0
         self.statusMessage = "Exporting \(outputWidth)px mosaic (\(format.uppercased()))..."
         
         let tilesCopy = engine.tiles
@@ -1102,7 +1170,7 @@ public final class MosaicViewModel: ObservableObject {
         let isMono = (self.colorMetric == .monochrome)
         let transfer = Float(self.colorTransferStrength)
         
-        Task.detached(priority: .userInitiated) {
+        exportTask = Task.detached(priority: .userInitiated) { [weak self] in
             let renderer = MosaicRenderer()
             do {
                 try renderer.render(
@@ -1113,22 +1181,48 @@ public final class MosaicViewModel: ObservableObject {
                     strokeColor: strokeCol,
                     colorTransferStrength: transfer,
                     isMonochrome: isMono,
-                    outputURL: destinationURL
+                    outputURL: destinationURL,
+                    isCancelled: { Task.isCancelled },
+                    progress: { value in
+                        Task { @MainActor [weak self] in
+                            self?.exportProgress = value
+                        }
+                    }
                 )
-                await MainActor.run {
+                await MainActor.run { [weak self] in
+                    guard let self = self else { return }
                     self.isExporting = false
+                    self.exportProgress = 1.0
+                    self.exportTask = nil
                     self.statusMessage = "Export complete: \(destinationURL.lastPathComponent)"
                     #if os(macOS)
                     NSWorkspace.shared.activateFileViewerSelecting([destinationURL])
                     #endif
                 }
-            } catch {
-                await MainActor.run {
+            } catch is CancellationError {
+                try? FileManager.default.removeItem(at: destinationURL)
+                await MainActor.run { [weak self] in
+                    guard let self = self else { return }
                     self.isExporting = false
+                    self.exportProgress = 0.0
+                    self.exportTask = nil
+                    self.statusMessage = "Export cancelled."
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self = self else { return }
+                    self.isExporting = false
+                    self.exportProgress = 0.0
+                    self.exportTask = nil
                     self.statusMessage = "Export failed: \(error.localizedDescription)"
                 }
             }
         }
+    }
+    
+    public func cancelExport() {
+        exportTask?.cancel()
+        statusMessage = "Cancelling export..."
     }
     
     #if os(macOS)
@@ -1231,6 +1325,75 @@ public final class MosaicViewModel: ObservableObject {
     // MARK: - Project Save & Open (.macosaix)
     @Published public var currentProjectURL: URL?
     
+    public func requestNewProject() {
+        guard !isExporting else {
+            statusMessage = "Cannot create new project while export is in progress."
+            return
+        }
+        if hasUnsavedChanges && matchedTilesCount > 0 {
+            pendingUnsavedAction = { [weak self] in
+                self?.newProject()
+            }
+            showingUnsavedChangesAlert = true
+        } else {
+            newProject()
+        }
+    }
+    
+    public func requestOpenProjectPrompt() {
+        guard !isExporting, !isLoadingProject else {
+            statusMessage = "Cannot open project while an operation is in progress."
+            return
+        }
+        if hasUnsavedChanges && matchedTilesCount > 0 {
+            pendingUnsavedAction = { [weak self] in
+                self?.openProjectPrompt()
+            }
+            showingUnsavedChangesAlert = true
+        } else {
+            openProjectPrompt()
+        }
+    }
+    
+    public func requestOpenProject(from url: URL) {
+        guard !isExporting, !isLoadingProject else {
+            statusMessage = "Cannot open project while an operation is in progress."
+            return
+        }
+        if hasUnsavedChanges && matchedTilesCount > 0 {
+            pendingUnsavedAction = { [weak self] in
+                self?.openProject(from: url)
+            }
+            showingUnsavedChangesAlert = true
+        } else {
+            openProject(from: url)
+        }
+    }
+    
+    public func saveAndContinuePendingAction() {
+        let action = pendingUnsavedAction
+        pendingUnsavedAction = nil
+        showingUnsavedChangesAlert = false
+        saveProject { saved in
+            if saved {
+                action?()
+            }
+        }
+    }
+    
+    public func discardAndContinuePendingAction() {
+        let action = pendingUnsavedAction
+        pendingUnsavedAction = nil
+        showingUnsavedChangesAlert = false
+        hasUnsavedChanges = false
+        action?()
+    }
+    
+    public func cancelPendingUnsavedAction() {
+        pendingUnsavedAction = nil
+        showingUnsavedChangesAlert = false
+    }
+    
     public func newProject() {
         guard !isExporting else {
             statusMessage = "Cannot create new project while export is in progress."
@@ -1254,6 +1417,7 @@ public final class MosaicViewModel: ObservableObject {
         hasDiscardedMatchesFromSavedFile = false
         showingOverwriteSavedWarning = false
         showingLayoutChangeWarning = false
+        hasUnsavedChanges = false
         zoomScale = 1.0
         panOffset = .zero
         dragBaseOffset = .zero
@@ -1261,20 +1425,24 @@ public final class MosaicViewModel: ObservableObject {
         statusMessage = "New project. Drag a picture to begin."
     }
     
-    public func saveProject() {
+    public func saveProject(completion: ((Bool) -> Void)? = nil) {
         guard !isExporting, !isLoadingProject else {
             statusMessage = "Cannot save while export or loading is in progress."
+            completion?(false)
             return
         }
         if hasDiscardedMatchesFromSavedFile, let _ = currentProjectURL {
             showingOverwriteSavedWarning = true
+            completion?(false)
             return
         }
         if let currentURL = currentProjectURL {
-            saveProject(to: currentURL)
+            saveProject(to: currentURL, completion: completion)
         } else {
             #if os(macOS)
-            saveProjectAsPrompt()
+            saveProjectAsPrompt(completion: completion)
+            #else
+            completion?(false)
             #endif
         }
     }
@@ -1328,19 +1496,20 @@ public final class MosaicViewModel: ObservableObject {
             if ext != "mosaiclab" && ext != "macosaix" {
                 finalURL = finalURL.appendingPathExtension("mosaiclab")
             }
-            self.saveProject(to: finalURL)
-            completion?(true)
+            self.saveProject(to: finalURL, completion: completion)
         }
     }
     #endif
     
-    public func saveProject(to destinationURL: URL) {
+    public func saveProject(to destinationURL: URL, completion: ((Bool) -> Void)? = nil) {
         guard !isExporting else {
             statusMessage = "Cannot save while export is in progress."
+            completion?(false)
             return
         }
         guard let engine = self.engine, let targetURL = self.targetImageURL else {
             statusMessage = "No active mosaic to save."
+            completion?(false)
             return
         }
         
@@ -1450,11 +1619,15 @@ public final class MosaicViewModel: ObservableObject {
                     self.currentProjectURL = destinationURL
                     self.hasDiscardedMatchesFromSavedFile = false
                     self.showingOverwriteSavedWarning = false
+                    self.hasUnsavedChanges = false
+                    self.recordRecentProject(destinationURL)
                     self.statusMessage = "Project saved: \(destinationURL.lastPathComponent)"
+                    completion?(true)
                 }
             } catch {
                 await MainActor.run { [weak self] in
                     self?.statusMessage = "Failed to save project: \(error.localizedDescription)"
+                    completion?(false)
                 }
             }
         }
@@ -1707,6 +1880,8 @@ public final class MosaicViewModel: ObservableObject {
                     self.currentProjectURL = projectURL
                     self.hasDiscardedMatchesFromSavedFile = false
                     self.showingOverwriteSavedWarning = false
+                    self.hasUnsavedChanges = false
+                    self.recordRecentProject(projectURL)
                     
                     if shape == .quadtree && !newEngine.tiles.isEmpty {
                         let minW = newEngine.tiles.map { $0.geometry.bounds.width }.min() ?? 0

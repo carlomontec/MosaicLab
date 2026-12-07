@@ -42,7 +42,7 @@ final class MosaicLabAppDelegate: NSObject, NSApplicationDelegate, UNUserNotific
         lastHandledTime = now
         
         if let vm = viewModel {
-            vm.openProject(from: url)
+            vm.requestOpenProject(from: url)
             NSApplication.shared.activate(ignoringOtherApps: true)
         } else {
             pendingOpenURL = url
@@ -67,6 +67,33 @@ final class MosaicLabAppDelegate: NSObject, NSApplicationDelegate, UNUserNotific
         }
         sender.activate(ignoringOtherApps: true)
         return true
+    }
+    
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let vm = viewModel, vm.hasUnsavedChanges, vm.matchedTilesCount > 0 else {
+            return .terminateNow
+        }
+        
+        let alert = NSAlert()
+        alert.messageText = "Save changes before quitting?"
+        alert.informativeText = "Your mosaic has \(vm.matchedTilesCount) matched tiles that haven't been saved to a project file."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Don't Save")
+        alert.addButton(withTitle: "Cancel")
+        
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            vm.saveProject { saved in
+                sender.reply(toApplicationShouldTerminate: saved)
+            }
+            return .terminateLater
+        case .alertSecondButtonReturn:
+            return .terminateNow
+        default:
+            return .terminateCancel
+        }
     }
 }
 #endif
@@ -103,16 +130,34 @@ struct MosaicLabApp: App {
             
             CommandGroup(replacing: .newItem) {
                 Button("New Project") {
-                    viewModel.newProject()
+                    viewModel.requestNewProject()
                 }
                 .keyboardShortcut("n", modifiers: [.command])
                 .disabled(viewModel.isExporting || viewModel.isLoadingProject)
                 
                 Button("Open Project...") {
-                    viewModel.openProjectPrompt()
+                    viewModel.requestOpenProjectPrompt()
                 }
                 .keyboardShortcut("o", modifiers: [.command])
                 .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+                
+                Menu("Open Recent") {
+                    if viewModel.recentProjectURLs.isEmpty {
+                        Button("No Recent Projects") {}
+                            .disabled(true)
+                    } else {
+                        ForEach(viewModel.recentProjectURLs, id: \.self) { url in
+                            Button(url.lastPathComponent) {
+                                viewModel.requestOpenProject(from: url)
+                            }
+                            .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+                        }
+                        Divider()
+                        Button("Clear Menu") {
+                            viewModel.clearRecentProjects()
+                        }
+                    }
+                }
                 
                 Divider()
                 
@@ -138,11 +183,45 @@ struct MosaicLabApp: App {
             }
             
             CommandGroup(after: .toolbar) {
+                Button("Zoom In") {
+                    viewModel.zoomIn()
+                }
+                .keyboardShortcut("=", modifiers: [.command])
+                .disabled(viewModel.targetCGImage == nil)
+                
+                Button("Zoom Out") {
+                    viewModel.zoomOut()
+                }
+                .keyboardShortcut("-", modifiers: [.command])
+                .disabled(viewModel.targetCGImage == nil)
+                
+                Button("Zoom to Fit") {
+                    viewModel.zoomToFit()
+                }
+                .keyboardShortcut("0", modifiers: [.command])
+                .disabled(viewModel.targetCGImage == nil)
+                
+                Divider()
+                
+                Toggle("Show Tile Outlines", isOn: $viewModel.showTileOutlines)
+                    .keyboardShortcut("'", modifiers: [.command])
+                    .disabled(viewModel.strokeWidth <= 0)
+                
+                Divider()
+                
                 Button("Refresh Canvas Preview") {
                     viewModel.refreshPreview()
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(viewModel.isRunning || viewModel.engine == nil)
+            }
+            
+            CommandGroup(replacing: .help) {
+                Button("MosaicLab User Manual") {
+                    if let url = URL(string: "https://github.com/carlomontec/MosaicLab/blob/main/MANUAL.md") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
             }
         }
         
