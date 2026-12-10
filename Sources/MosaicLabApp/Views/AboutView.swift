@@ -106,7 +106,7 @@ public struct AboutView: View {
     
     private static var appVersionLabel: String {
         let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "0.2.0"
+        let short = info?["CFBundleShortVersionString"] as? String ?? "0.3.0"
         if let build = info?["CFBundleVersion"] as? String, !build.isEmpty {
             return "\(short) (\(build))"
         }

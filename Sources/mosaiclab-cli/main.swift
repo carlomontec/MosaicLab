@@ -4,7 +4,7 @@ import MosaicLabKit
 
 func printUsage() {
     print("""
-    MosaicLab CLI v0.2.0 (Apple Silicon Native)
+    MosaicLab CLI v0.3.0 (Apple Silicon Native)
     A tool for creating high-resolution photomosaics using modern image processing algorithms.
     Engineered by Carlo Monjaraz-Tec (2026). Inspired by classic MacOSaiX.
     
@@ -182,7 +182,7 @@ func main() async {
     let outputURL = URL(fileURLWithPath: outputPath)
     
     print("==================================================")
-    print("  MosaicLab Engine v0.2.0")
+    print("  MosaicLab Engine v0.3.0")
     print("==================================================")
     print("Target:        \(targetURL.lastPathComponent)")
     if sourceURLs.count == 1 {
