@@ -87,6 +87,28 @@ public struct ExportSheetView: View {
                     .foregroundColor(.red)
             }
             
+            #if os(macOS)
+            HStack(spacing: 8) {
+                Button(action: {
+                    viewModel.copyCLICommandToClipboard()
+                }) {
+                    Label("Copy CLI Command", systemImage: "terminal")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.targetImageURL == nil)
+                
+                Button(action: {
+                    viewModel.exportCLIConfigPrompt()
+                }) {
+                    Label("Save .toml Config...", systemImage: "doc.text")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(viewModel.targetImageURL == nil)
+            }
+            #endif
+            
             HStack {
                 Button("Cancel") {
                     dismiss()

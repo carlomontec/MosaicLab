@@ -1225,6 +1225,108 @@ public final class MosaicViewModel: ObservableObject {
         statusMessage = "Cancelling export..."
     }
     
+    // MARK: - CLI Run Config & Command Export
+    public func buildRunConfig() -> MosaicRunConfig {
+        let stem = targetImageURL?.deletingPathExtension().lastPathComponent ?? "mosaic"
+        let ext = exportFormat.lowercased()
+        let defaultOut = "\(stem)_mosaic.\(ext)"
+        
+        let shapeStr = (shapeType == .quadtree) ? "quadtree" : "rect"
+        let algoStr: String = {
+            switch quadtreeAlgorithm {
+            case "adaptive": return "adaptive"
+            case "juliaRange": return "julia"
+            case "colorRange": return "color"
+            case "variance": return "variance"
+            case "wholeCanvas": return "whole"
+            default: return "adaptive"
+            }
+        }()
+        let modeStr: String = {
+            if quadtreeDetailAlpha <= 0.35 { return "edge" }
+            if quadtreeDetailAlpha >= 0.65 { return "texture" }
+            return "balanced"
+        }()
+        let metricStr: String = {
+            switch colorMetric {
+            case .RGB: return "rgb"
+            case .monochrome: return "monochrome"
+            default: return "riemersma"
+            }
+        }()
+        
+        let outWidth = exportIsCustom ? exportCustomWidth : exportPreset
+        let outStroke = exportIncludesOutlines ? strokeWidth : 0.0
+        
+        return MosaicRunConfig(
+            target: targetImageURL?.path ?? "",
+            sources: sourceFolders.map { $0.path },
+            output: defaultOut,
+            shape: shapeStr,
+            across: tilesAcross,
+            down: tilesDown,
+            quadtreeDepth: quadtreeMaxDepth,
+            quadtreeThreshold: quadtreeThreshold,
+            quadtreeBalance: quadtreeBalanced,
+            quadtreeAlgorithm: algoStr,
+            quadtreeMinTile: Int(quadtreeMinTileDim),
+            quadtreeMode: modeStr,
+            maxReuse: maxReuse,
+            minDistance: minDistance,
+            metric: metricStr,
+            edgeWeight: edgeWeight,
+            colorTransfer: colorTransferStrength,
+            width: outWidth,
+            stroke: outStroke,
+            strokeColor: strokeColor
+        )
+    }
+    
+    public func copyCLICommandToClipboard() {
+        #if os(macOS)
+        let cmd = buildRunConfig().toCLICommand()
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(cmd, forType: .string)
+        if useApplePhotos {
+            statusMessage = "Copied CLI command (local folders only; Apple Photos is GUI-only)."
+        } else {
+            statusMessage = "Copied CLI command to clipboard."
+        }
+        #endif
+    }
+    
+    #if os(macOS)
+    public func exportCLIConfigPrompt() {
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        let baseName = targetImageURL?.deletingPathExtension().lastPathComponent ?? "mosaic"
+        panel.nameFieldStringValue = "\(baseName).toml"
+        if let tomlType = UTType(filenameExtension: "toml") {
+            panel.allowedContentTypes = [tomlType]
+        }
+        panel.allowsOtherFileTypes = true
+        panel.prompt = "Export Config"
+        
+        let tomlText = buildRunConfig().toTOML()
+        panel.begin { [weak self] response in
+            guard let self = self, response == .OK, var url = panel.url else { return }
+            if url.pathExtension.lowercased() != "toml" {
+                url = url.appendingPathExtension("toml")
+            }
+            do {
+                try tomlText.write(to: url, atomically: true, encoding: .utf8)
+                if self.useApplePhotos {
+                    self.statusMessage = "Saved \(url.lastPathComponent) (local folders only; Apple Photos is GUI-only)."
+                } else {
+                    self.statusMessage = "Saved CLI config: \(url.lastPathComponent)"
+                }
+            } catch {
+                self.statusMessage = "Failed to save CLI config: \(error.localizedDescription)"
+            }
+        }
+    }
+    #endif
+    
     #if os(macOS)
     public func presentSavePanelAndExport(outputWidth: Int, format: String) {
         guard !isExporting else {

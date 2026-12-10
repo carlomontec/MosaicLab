@@ -180,6 +180,19 @@ struct MosaicLabApp: App {
                 }
                 .keyboardShortcut("e", modifiers: [.command])
                 .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject)
+                
+                Divider()
+                
+                Button("Copy CLI Command") {
+                    viewModel.copyCLICommandToClipboard()
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(viewModel.targetImageURL == nil)
+                
+                Button("Export CLI Config (.toml)...") {
+                    viewModel.exportCLIConfigPrompt()
+                }
+                .disabled(viewModel.targetImageURL == nil)
             }
             
             CommandGroup(after: .toolbar) {

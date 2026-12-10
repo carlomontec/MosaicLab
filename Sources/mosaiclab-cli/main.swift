@@ -9,11 +9,13 @@ func printUsage() {
     Engineered by Carlo Monjaraz-Tec (2026). Inspired by classic MacOSaiX.
     
     Usage:
-      mosaiclab-cli --target <image> --sources <folder> [options]
+      mosaiclab-cli --target <image> --sources <folder> [--sources <folder> ...] [options]
+      mosaiclab-cli --config <run.toml> [override options]
       
     Options:
+      --config <file.toml>   Load run configuration from a TOML file (CLI flags override)
       --target <path>        Target image to turn into a mosaic (HEIC, JPEG, PNG, etc.)
-      --sources <folder>     Folder of source photos (HEIC, JPEG, PNG, etc.)
+      --sources <folder>     Folder of source photos (repeatable for multiple folders)
       --output <path>        Output image path (default: mosaic.png)
       --shape <type>         Tile shape: rect | quadtree (default: rect)
       --across <N>           Tiles horizontally (default: 30, or base across for quadtree)
@@ -37,57 +39,106 @@ func printUsage() {
     """)
 }
 
-func parseArguments() -> [String: String] {
-    var args: [String: String] = [:]
+struct ParsedArguments {
+    var values: [String: String] = [:]
+    var sources: [String] = []
+    var flags: Set<String> = []
+}
+
+func parseArguments() -> ParsedArguments {
+    var parsed = ParsedArguments()
     var key: String? = nil
-    
+
     for arg in CommandLine.arguments.dropFirst() {
         if arg.hasPrefix("--") {
-            key = String(arg.dropFirst(2))
-            args[key!] = ""
+            let name = String(arg.dropFirst(2))
+            parsed.flags.insert(name)
+            key = name
         } else if let k = key {
-            args[k] = arg
+            if k == "sources" {
+                parsed.sources.append(arg)
+            } else {
+                parsed.values[k] = arg
+            }
             key = nil
         }
     }
-    return args
+    return parsed
 }
 
 func main() async {
-    let args = parseArguments()
-    
-    if args["help"] != nil || args.isEmpty {
+    let parsed = parseArguments()
+    let args = parsed.values
+
+    if parsed.flags.contains("help") || (args.isEmpty && parsed.sources.isEmpty && parsed.flags.isEmpty) {
         printUsage()
         exit(0)
     }
-    
-    guard let targetPath = args["target"] else {
-        print("Error: --target argument is required.")
+
+    var config = MosaicRunConfig()
+    if let configPath = args["config"] {
+        let configURL = URL(fileURLWithPath: configPath)
+        do {
+            let tomlText = try String(contentsOf: configURL, encoding: .utf8)
+            config = try MosaicRunConfig.parseTOML(tomlText)
+        } catch {
+            print("Error loading config '\(configPath)': \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    // Apply CLI overrides on top of TOML configuration
+    if let v = args["target"] { config.target = v }
+    if !parsed.sources.isEmpty { config.sources = parsed.sources }
+    if let v = args["output"] { config.output = v }
+    if let v = args["shape"] { config.shape = v }
+    if let v = args["across"], let n = Int(v) { config.across = n }
+    if let v = args["down"], let n = Int(v) { config.down = n }
+    if let v = args["max-reuse"], let n = Int(v) { config.maxReuse = n }
+    if let v = args["min-distance"], let n = Int(v) { config.minDistance = n }
+    if let v = args["width"], let n = Int(v) { config.width = n }
+    if let v = args["stroke"], let n = Double(v) { config.stroke = n }
+    if let v = args["stroke-color"] { config.strokeColor = v }
+    if let v = args["color-transfer"], let n = Double(v) { config.colorTransfer = n }
+    if let v = args["edge-weight"], let n = Double(v) { config.edgeWeight = n }
+    if let v = args["quadtree-depth"], let n = Int(v) { config.quadtreeDepth = n }
+    if let v = (args["quadtree-thresh"] ?? args["quadtree-threshold"]), let n = Double(v) { config.quadtreeThreshold = n }
+    if let v = args["quadtree-balance"] {
+        config.quadtreeBalance = (v.lowercased() != "false" && v != "0")
+    }
+    if let v = args["quadtree-algo"] { config.quadtreeAlgorithm = v }
+    if let v = args["quadtree-min-tile"], let n = Int(v) { config.quadtreeMinTile = n }
+    if let v = args["quadtree-mode"] { config.quadtreeMode = v }
+    if let v = args["metric"] { config.metric = v }
+
+    guard !config.target.isEmpty else {
+        print("Error: --target (or 'target' in --config) is required.")
         printUsage()
         exit(1)
     }
-    
-    guard let sourcesPath = args["sources"] else {
-        print("Error: --sources argument is required.")
+
+    guard !config.sources.isEmpty else {
+        print("Error: at least one --sources folder (or 'sources' in --config) is required.")
         printUsage()
         exit(1)
     }
-    
-    let outputPath = args["output"] ?? "mosaic.png"
-    let shapeStr = args["shape"]?.lowercased() ?? "rect"
-    let across = Int(args["across"] ?? "30") ?? 30
-    let down = Int(args["down"] ?? "20") ?? 20
-    let maxReuse = Int(args["max-reuse"] ?? "0") ?? 0
-    let minDistance = Int(args["min-distance"] ?? "2") ?? 2
-    let outputWidth = Int(args["width"] ?? "2400") ?? 2400
-    let strokeWidth = Float(args["stroke"] ?? "0.0") ?? 0.0
-    let strokeColor = args["stroke-color"]?.lowercased() == "white" ? "white" : "black"
-    let colorTransfer = max(0.0, min(1.0, Float(args["color-transfer"] ?? "0.0") ?? 0.0))
-    let edgeWeight = max(0.0, min(1.0, Float(args["edge-weight"] ?? "0.0") ?? 0.0))
-    let quadtreeDepth = max(1, min(5, Int(args["quadtree-depth"] ?? "3") ?? 3))
-    let quadtreeThreshold = max(0.01, min(1.0, Float(args["quadtree-thresh"] ?? (args["quadtree-threshold"] ?? "0.15")) ?? 0.15))
-    let quadtreeBalanced = (args["quadtree-balance"]?.lowercased() != "false" && args["quadtree-balance"] != "0")
-    let quadtreeAlgoStr = args["quadtree-algo"]?.lowercased() ?? "julia"
+
+    let targetPath = config.target
+    let outputPath = config.output
+    let shapeStr = config.shape.lowercased()
+    let across = config.across
+    let down = config.down
+    let maxReuse = config.maxReuse
+    let minDistance = config.minDistance
+    let outputWidth = config.width
+    let strokeWidth = Float(config.stroke)
+    let strokeColor = config.strokeColor.lowercased() == "white" ? "white" : "black"
+    let colorTransfer = max(0.0, min(1.0, Float(config.colorTransfer)))
+    let edgeWeight = max(0.0, min(1.0, Float(config.edgeWeight)))
+    let quadtreeDepth = max(1, min(5, config.quadtreeDepth))
+    let quadtreeThreshold = max(0.01, min(1.0, Float(config.quadtreeThreshold)))
+    let quadtreeBalanced = config.quadtreeBalance
+    let quadtreeAlgoStr = config.quadtreeAlgorithm.lowercased()
     let quadtreeAlgo: MosaicQuadtreeAlgorithm = {
         switch quadtreeAlgoStr {
         case "color", "colorrange", "rgb": return .colorRange
@@ -97,8 +148,8 @@ func main() async {
         default: return .juliaRange
         }
     }()
-    let quadtreeMinTileDim = max(4.0, min(128.0, Float(args["quadtree-min-tile"] ?? "16") ?? 16.0))
-    let quadtreeModeStr = args["quadtree-mode"]?.lowercased() ?? "balanced"
+    let quadtreeMinTileDim = max(4.0, min(128.0, Float(config.quadtreeMinTile)))
+    let quadtreeModeStr = config.quadtreeMode.lowercased()
     let quadtreeDetailAlpha: Float = {
         switch quadtreeModeStr {
         case "edge", "edge-aware": return 0.2
@@ -106,7 +157,7 @@ func main() async {
         default: return 0.5
         }
     }()
-    let metricStr = args["metric"]?.lowercased() ?? "riemersma"
+    let metricStr = config.metric.lowercased()
     
     let shapeType: MosaicShapeType
     switch shapeStr {
@@ -127,14 +178,21 @@ func main() async {
     }
     
     let targetURL = URL(fileURLWithPath: targetPath)
-    let sourcesURL = URL(fileURLWithPath: sourcesPath)
+    let sourceURLs = config.sources.map { URL(fileURLWithPath: $0) }
     let outputURL = URL(fileURLWithPath: outputPath)
     
     print("==================================================")
     print("  MosaicLab Engine v0.2.0")
     print("==================================================")
     print("Target:        \(targetURL.lastPathComponent)")
-    print("Sources dir:   \(sourcesURL.path)")
+    if sourceURLs.count == 1 {
+        print("Sources dir:   \(sourceURLs[0].path)")
+    } else {
+        print("Sources dirs:  \(sourceURLs.count) folders")
+        for sURL in sourceURLs {
+            print("               - \(sURL.path)")
+        }
+    }
     print("Shape:         \(shapeStr.uppercased())")
     if shapeType == .quadtree {
         if quadtreeAlgo == .wholeCanvas {
@@ -203,10 +261,19 @@ func main() async {
     }
     
     let loader = ImageLoader()
-    print("Scanning source folder for images...")
-    let imageURLs = loader.findImages(in: sourcesURL)
+    print("Scanning source folder\(sourceURLs.count == 1 ? "" : "s") for images...")
+    var imageURLs: [URL] = []
+    var seenImagePaths = Set<String>()
+    for sURL in sourceURLs {
+        for imgURL in loader.findImages(in: sURL) {
+            let stdPath = imgURL.standardizedFileURL.path
+            if seenImagePaths.insert(stdPath).inserted {
+                imageURLs.append(imgURL)
+            }
+        }
+    }
     if imageURLs.isEmpty {
-        print("Error: No supported images found in \(sourcesURL.path).")
+        print("Error: No supported images found in the specified source folder(s).")
         exit(1)
     }
     
@@ -233,7 +300,7 @@ func main() async {
         height: outputHeight
     )
     
-    if memEstimate.isDangerous && args["force"] == nil {
+    if memEstimate.isDangerous && !parsed.flags.contains("force") {
         print("\n[ABORTED] The estimated peak RAM exceeds 80% of your system's physical memory.")
         print("To run anyway, add --force to your command line, or reduce --width.")
         exit(1)
