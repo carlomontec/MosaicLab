@@ -9,7 +9,9 @@ public struct MosaicLabProject: Codable, Sendable {
     public var version: String = "3.0.0"
     public var createdAt: Date = Date()
     public var targetImagePath: String
+    public var targetImageBookmark: Data?
     public var sourceFolders: [String]
+    public var sourceFolderBookmarks: [Data]?
     public var settings: ProjectSettings
     public var tiles: [TileMatchRecord]
     
@@ -17,20 +19,24 @@ public struct MosaicLabProject: Codable, Sendable {
         version: String = "3.0.0",
         createdAt: Date = Date(),
         targetImagePath: String,
+        targetImageBookmark: Data? = nil,
         sourceFolders: [String],
+        sourceFolderBookmarks: [Data]? = nil,
         settings: ProjectSettings,
         tiles: [TileMatchRecord]
     ) {
         self.version = version
         self.createdAt = createdAt
         self.targetImagePath = targetImagePath
+        self.targetImageBookmark = targetImageBookmark
         self.sourceFolders = sourceFolders
+        self.sourceFolderBookmarks = sourceFolderBookmarks
         self.settings = settings
         self.tiles = tiles
     }
     
     enum CodingKeys: String, CodingKey {
-        case version, createdAt, targetImagePath, sourceFolders, settings, tiles
+        case version, createdAt, targetImagePath, targetImageBookmark, sourceFolders, sourceFolderBookmarks, settings, tiles
     }
     
     public init(from decoder: Decoder) throws {
@@ -46,7 +52,9 @@ public struct MosaicLabProject: Codable, Sendable {
         }
         
         targetImagePath = try container.decode(String.self, forKey: .targetImagePath)
+        targetImageBookmark = try container.decodeIfPresent(Data.self, forKey: .targetImageBookmark)
         sourceFolders = try container.decodeIfPresent([String].self, forKey: .sourceFolders) ?? []
+        sourceFolderBookmarks = try container.decodeIfPresent([Data].self, forKey: .sourceFolderBookmarks)
         settings = try container.decodeIfPresent(ProjectSettings.self, forKey: .settings) ?? ProjectSettings(
             shapeType: "rectangular",
             tilesAcross: 30,
@@ -274,20 +282,9 @@ public final class MosaicProjectManager: @unchecked Sendable {
         try fileManager.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: tempDir) }
         
-        // 1. Try extracting with pure-Swift ZIPFoundation (with macOS ditto fallback for legacy containers)
-        do {
-            try fileManager.unzipItem(at: sourceURL, to: tempDir)
-        } catch {
-            #if os(macOS)
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            process.arguments = ["-x", "-k", sourceURL.path, tempDir.path]
-            try? process.run()
-            process.waitUntilExit()
-            #else
-            throw error
-            #endif
-        }
+        // 1. Extract .mosaiclab archive using pure-Swift ZIPFoundation (sandbox-safe);
+        // if extraction fails, fall through to the plain uncompressed JSON fallback below.
+        try? fileManager.unzipItem(at: sourceURL, to: tempDir)
         
         var targetJSONURL = tempDir.appendingPathComponent("mosaic.json")
         var baseDir = tempDir

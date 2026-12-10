@@ -274,6 +274,7 @@ public final class MosaicViewModel: ObservableObject {
     // Recent Projects
     @Published public var recentProjectURLs: [URL] = []
     private let recentProjectsKey = "mosaiclab_recent_projects"
+    private let recentProjectBookmarksKey = "mosaiclab_recent_project_bookmarks"
     
     // Memory Estimation
     @Published public var estimatedRAMText: String = "0 MB"
@@ -490,10 +491,28 @@ public final class MosaicViewModel: ObservableObject {
     // MARK: - Recent Projects
     private func loadRecentProjects() {
         let paths = UserDefaults.standard.stringArray(forKey: recentProjectsKey) ?? []
-        let valid = paths
-            .map { URL(fileURLWithPath: $0) }
-            .filter { FileManager.default.fileExists(atPath: $0.path) }
-        self.recentProjectURLs = Array(valid.prefix(10))
+        let bookmarks = UserDefaults.standard.dictionary(forKey: recentProjectBookmarksKey) as? [String: Data] ?? [:]
+        var valid: [URL] = []
+        for path in paths {
+            if let data = bookmarks[path],
+               let resolved = SecurityScopedAccessManager.shared.resolveBookmark(data) {
+                let accessed = SecurityScopedAccessManager.shared.startAccessing(resolved.url)
+                let exists = FileManager.default.fileExists(atPath: resolved.url.path)
+                if accessed {
+                    SecurityScopedAccessManager.shared.stopAccessing(resolved.url)
+                }
+                if exists {
+                    valid.append(resolved.url)
+                }
+            } else {
+                let url = URL(fileURLWithPath: path)
+                if FileManager.default.fileExists(atPath: url.path) {
+                    valid.append(url)
+                }
+            }
+            if valid.count >= 10 { break }
+        }
+        self.recentProjectURLs = valid
     }
     
     public func recordRecentProject(_ url: URL) {
@@ -504,7 +523,17 @@ public final class MosaicViewModel: ObservableObject {
             updated = Array(updated.prefix(10))
         }
         recentProjectURLs = updated
-        UserDefaults.standard.set(updated.map { $0.path }, forKey: recentProjectsKey)
+        let paths = updated.map { $0.path }
+        UserDefaults.standard.set(paths, forKey: recentProjectsKey)
+        
+        var bookmarks = UserDefaults.standard.dictionary(forKey: recentProjectBookmarksKey) as? [String: Data] ?? [:]
+        if let bookmark = SecurityScopedAccessManager.shared.createBookmark(for: standardized, readOnly: false) {
+            bookmarks[standardized.path] = bookmark
+        }
+        let allowed = Set(paths)
+        bookmarks = bookmarks.filter { allowed.contains($0.key) }
+        UserDefaults.standard.set(bookmarks, forKey: recentProjectBookmarksKey)
+        
         #if os(macOS)
         NSDocumentController.shared.noteNewRecentDocumentURL(standardized)
         #endif
@@ -513,6 +542,7 @@ public final class MosaicViewModel: ObservableObject {
     public func clearRecentProjects() {
         recentProjectURLs = []
         UserDefaults.standard.removeObject(forKey: recentProjectsKey)
+        UserDefaults.standard.removeObject(forKey: recentProjectBookmarksKey)
         #if os(macOS)
         NSDocumentController.shared.clearRecentDocuments(nil)
         #endif
@@ -544,6 +574,7 @@ public final class MosaicViewModel: ObservableObject {
     // MARK: - Target Image Handling
     public func setTargetImage(from url: URL) {
         guard !isExporting else { return }
+        SecurityScopedAccessManager.shared.startAccessing(url)
         self.statusMessage = "Loading \(url.lastPathComponent)..."
         
         Task.detached(priority: .userInitiated) { [weak self] in
@@ -685,6 +716,7 @@ public final class MosaicViewModel: ObservableObject {
     
     // MARK: - Source Folder Handling
     public func addSourceFolder(_ url: URL) {
+        SecurityScopedAccessManager.shared.startAccessing(url)
         if !sourceFolders.contains(url) {
             sourceFolders.append(url)
         }
@@ -693,6 +725,7 @@ public final class MosaicViewModel: ObservableObject {
     
     public func removeSourceFolder(_ url: URL) {
         sourceFolders.removeAll { $0 == url }
+        SecurityScopedAccessManager.shared.stopAccessing(url)
         rescanSources()
     }
     
@@ -1622,6 +1655,9 @@ public final class MosaicViewModel: ObservableObject {
         targetImageURL = nil
         targetCGImage = nil
         targetResolutionText = "No image loaded"
+        for folder in sourceFolders {
+            SecurityScopedAccessManager.shared.stopAccessing(folder)
+        }
         sourceFolders = []
         foundImageURLs = []
         heicCount = 0
@@ -1811,11 +1847,18 @@ public final class MosaicViewModel: ObservableObject {
         )
         let targetForEmbedding = targetCGImage
         
+        let targetBookmark = SecurityScopedAccessManager.shared.createBookmark(for: targetURL, readOnly: true)
+        let folderBookmarks = sourceFolders.compactMap {
+            SecurityScopedAccessManager.shared.createBookmark(for: $0, readOnly: true)
+        }
+        
         let project = MosaicLabProject(
             version: "3.0.0",
             createdAt: Date(),
             targetImagePath: targetURL.path,
+            targetImageBookmark: targetBookmark,
             sourceFolders: sourceFolders.map { $0.path },
+            sourceFolderBookmarks: folderBookmarks.isEmpty ? nil : folderBookmarks,
             settings: settings,
             tiles: tileRecords
         )
@@ -1892,18 +1935,36 @@ public final class MosaicViewModel: ObservableObject {
         self.projectLoadingLogs = ["Opening \(projName)..."]
         self.statusMessage = "Opening \(projName)..."
         
+        let recentBookmarks = UserDefaults.standard.dictionary(forKey: recentProjectBookmarksKey) as? [String: Data] ?? [:]
+        let effectiveProjectURL: URL
+        if let bookmarkData = recentBookmarks[projectURL.standardizedFileURL.path],
+           let resolved = SecurityScopedAccessManager.shared.resolveBookmark(bookmarkData) {
+            effectiveProjectURL = resolved.url
+        } else {
+            effectiveProjectURL = projectURL
+        }
+        SecurityScopedAccessManager.shared.startAccessing(effectiveProjectURL)
+        
         Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 await MainActor.run { [weak self] in
                     self?.appendLoadingLog("Reading project bundle...", progress: 0.15)
                 }
-                let bundle = try MosaicProjectManager.shared.loadProjectBundle(from: projectURL)
+                let bundle = try MosaicProjectManager.shared.loadProjectBundle(from: effectiveProjectURL)
                 let project = bundle.project
                 
                 await MainActor.run { [weak self] in
                     self?.appendLoadingLog("Locating target photo...", progress: 0.25)
                 }
-                let targetURL = URL(fileURLWithPath: project.targetImagePath)
+                let targetURL: URL
+                if let bookmarkData = project.targetImageBookmark,
+                   let resolvedTarget = SecurityScopedAccessManager.shared.resolveBookmark(bookmarkData) {
+                    SecurityScopedAccessManager.shared.startAccessing(resolvedTarget.url)
+                    targetURL = resolvedTarget.url
+                } else {
+                    targetURL = URL(fileURLWithPath: project.targetImagePath)
+                    SecurityScopedAccessManager.shared.startAccessing(targetURL)
+                }
                 var resolvedCGImage: CGImage? = nil
                 
                 if FileManager.default.fileExists(atPath: targetURL.path) {
@@ -2056,15 +2117,37 @@ public final class MosaicViewModel: ObservableObject {
                     }
                 }
                 
-                let validSourceFolders = project.sourceFolders.compactMap { path in
+                var validSourceFolders: [URL] = []
+                var seenFolderPaths = Set<String>()
+                if let folderBookmarks = project.sourceFolderBookmarks {
+                    for bookmarkData in folderBookmarks {
+                        if let resolved = SecurityScopedAccessManager.shared.resolveBookmark(bookmarkData) {
+                            SecurityScopedAccessManager.shared.startAccessing(resolved.url)
+                            let stdPath = resolved.url.standardizedFileURL.path
+                            if FileManager.default.fileExists(atPath: stdPath),
+                               seenFolderPaths.insert(stdPath).inserted {
+                                validSourceFolders.append(resolved.url)
+                            }
+                        }
+                    }
+                }
+                for path in project.sourceFolders {
                     let url = URL(fileURLWithPath: path)
-                    return FileManager.default.fileExists(atPath: path) ? url : nil
+                    let stdPath = url.standardizedFileURL.path
+                    if !seenFolderPaths.contains(stdPath) {
+                        SecurityScopedAccessManager.shared.startAccessing(url)
+                        if FileManager.default.fileExists(atPath: stdPath),
+                           seenFolderPaths.insert(stdPath).inserted {
+                            validSourceFolders.append(url)
+                        }
+                    }
                 }
                 
                 // Matches were set directly on tiles; rebuild the reuse index from them.
                 newEngine.rebuildAssignmentIndex()
                 let finalRestoredCount = restoredCount
-                await MainActor.run { [weak self, finalRestoredCount] in
+                let resolvedSourceFolders = validSourceFolders
+                await MainActor.run { [weak self, finalRestoredCount, resolvedSourceFolders] in
                     guard let self = self else { return }
                     
                     self.shapeType = shape
@@ -2108,7 +2191,7 @@ public final class MosaicViewModel: ObservableObject {
                         self.quadtreeSizeSummary = ""
                     }
                     
-                    self.sourceFolders = validSourceFolders
+                    self.sourceFolders = resolvedSourceFolders
                     self.canvasVersion += 1
                     self.updateMemoryEstimate()
                     

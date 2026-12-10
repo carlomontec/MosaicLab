@@ -8,7 +8,21 @@ echo "==> Building MosaicLabApp in release mode..."
 cd "$PACKAGE_DIR"
 swift build -c release
 
-APP_BASE_NAME="${1:-MosaicLab}"
+SANDBOX_MODE=0
+APP_BASE_NAME=""
+for arg in "$@"; do
+    case "$arg" in
+        --sandbox)
+            SANDBOX_MODE=1
+            ;;
+        *)
+            if [ -z "$APP_BASE_NAME" ]; then
+                APP_BASE_NAME="$arg"
+            fi
+            ;;
+    esac
+done
+APP_BASE_NAME="${APP_BASE_NAME:-MosaicLab}"
 APP_NAME="${APP_BASE_NAME}.app"
 APP_DIR="$PACKAGE_DIR/build/$APP_NAME"
 CONTENTS_DIR="$APP_DIR/Contents"
@@ -37,6 +51,13 @@ ICON_SRC="$PACKAGE_DIR/docs/AppIcon.icns"
 if [ -f "$ICON_SRC" ]; then
     echo "==> Copying Application Icon..."
     cp "$ICON_SRC" "$RESOURCES_DIR/AppIcon.icns"
+fi
+
+# Copy Privacy Manifest if available
+PRIVACY_SRC="$PACKAGE_DIR/AppStore/PrivacyInfo.xcprivacy"
+if [ -f "$PRIVACY_SRC" ]; then
+    echo "==> Copying PrivacyInfo.xcprivacy..."
+    cp "$PRIVACY_SRC" "$RESOURCES_DIR/PrivacyInfo.xcprivacy"
 fi
 
 # Write Info.plist
@@ -68,6 +89,8 @@ cat << EOF > "$CONTENTS_DIR/Info.plist"
     <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.photography</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
@@ -123,9 +146,14 @@ cat << EOF > "$CONTENTS_DIR/Info.plist"
 </plist>
 EOF
 
-# Ad-hoc code signing for local execution without gatekeeper hurdles
-echo "==> Signing application bundle (ad-hoc)..."
-codesign --force --deep --sign - "$APP_DIR"
+ENTITLEMENTS_FILE="$PACKAGE_DIR/AppStore/MosaicLab.entitlements"
+if [ "$SANDBOX_MODE" -eq 1 ] && [ -f "$ENTITLEMENTS_FILE" ]; then
+    echo "==> Signing application bundle (ad-hoc with App Sandbox entitlements)..."
+    codesign --force --deep --entitlements "$ENTITLEMENTS_FILE" --sign - "$APP_DIR"
+else
+    echo "==> Signing application bundle (ad-hoc)..."
+    codesign --force --deep --sign - "$APP_DIR"
+fi
 
 # Copy to package root for convenience
 rm -rf "$PACKAGE_DIR/$APP_NAME"
