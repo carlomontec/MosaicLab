@@ -11,6 +11,23 @@ import UserNotifications
 import MosaicLabKit
 import UniformTypeIdentifiers
 
+public enum SidebarMode: String, CaseIterable, Sendable {
+    case simple
+    case advanced
+}
+
+public enum SimpleDetailLevel: String, CaseIterable, Sendable {
+    case coarse = "Coarse"
+    case balanced = "Balanced"
+    case fine = "Fine"
+}
+
+public enum SimpleOutlineStyle: String, CaseIterable, Sendable {
+    case off = "Off"
+    case dark = "Dark"
+    case white = "White"
+}
+
 public enum ImageSourceMode: String, CaseIterable, Identifiable {
     case localFolders = "Local Folders"
     case applePhotos = "Apple Photos"
@@ -49,9 +66,19 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var isProjectImporterPresented: Bool = false
     
     // MARK: - Settings State
+    private let sidebarModeKey = "mosaiclab_sidebar_mode"
+    private var isApplyingPreset: Bool = false
+    
+    @Published public var sidebarMode: SidebarMode = .simple {
+        didSet {
+            UserDefaults.standard.set(sidebarMode.rawValue, forKey: sidebarModeKey)
+        }
+    }
+    @Published public var simpleDetailLevel: SimpleDetailLevel = .balanced
+    
     @Published public var shapeType: MosaicShapeType = .rectangular {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if shapeType != oldValue {
                 if shapeType == .quadtree && tilesAcross > 20 {
                     tilesAcross = 12
@@ -67,13 +94,13 @@ public final class MosaicViewModel: ObservableObject {
     }
     @Published public var tilesAcross: Int = 30 {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if tilesAcross != oldValue { prepareTiles() }
         }
     }
     @Published public var tilesDown: Int = 20 {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if tilesDown != oldValue { prepareTiles() }
         }
     }
@@ -121,37 +148,37 @@ public final class MosaicViewModel: ObservableObject {
     // Adaptive Multi-Resolution Quadtree Tiling
     @Published public var quadtreeMaxDepth: Int = 3 {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if quadtreeMaxDepth != oldValue && shapeType == .quadtree { prepareTiles() }
         }
     }
     @Published public var quadtreeThreshold: Double = 0.08 {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if quadtreeThreshold != oldValue && shapeType == .quadtree { prepareTiles() }
         }
     }
     @Published public var quadtreeBalanced: Bool = true {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if quadtreeBalanced != oldValue && shapeType == .quadtree { prepareTiles() }
         }
     }
     @Published public var quadtreeDetailAlpha: Double = 0.5 {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if quadtreeDetailAlpha != oldValue && shapeType == .quadtree { prepareTiles() }
         }
     }
     @Published public var quadtreeAlgorithm: String = "adaptive" {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if quadtreeAlgorithm != oldValue && shapeType == .quadtree { prepareTiles() }
         }
     }
     @Published public var quadtreeMinTileDim: Double = 16.0 {
         didSet {
-            guard !isLoadingProject else { return }
+            guard !isLoadingProject, !isApplyingPreset else { return }
             if quadtreeMinTileDim != oldValue && shapeType == .quadtree { prepareTiles() }
         }
     }
@@ -370,8 +397,94 @@ public final class MosaicViewModel: ObservableObject {
         if self.photosAuthStatus == .authorized || self.photosAuthStatus == .limited {
             self.availableAlbums = ApplePhotosSource.shared.fetchAvailableAlbums()
         }
+        if let saved = UserDefaults.standard.string(forKey: sidebarModeKey),
+           let mode = SidebarMode(rawValue: saved) {
+            self.sidebarMode = mode
+        }
+        if self.sidebarMode == .simple {
+            applySimplePreset(detailLevel: .balanced, triggerPrepare: false)
+            self.simpleOutlineStyle = .dark
+        }
         loadRecentProjects()
         updateCacheStatistics()
+    }
+    
+    // MARK: - Simple Mode Presets
+    public var simpleOutlineStyle: SimpleOutlineStyle {
+        get {
+            guard showTileOutlines && strokeWidth > 0.01 else { return .off }
+            return (strokeColor == "white") ? .white : .dark
+        }
+        set {
+            switch newValue {
+            case .off:
+                strokeWidth = 0.0
+                showTileOutlines = false
+                exportIncludesOutlines = false
+            case .dark:
+                strokeWidth = 0.5
+                strokeColor = "black"
+                showTileOutlines = true
+                exportIncludesOutlines = true
+            case .white:
+                strokeWidth = 0.5
+                strokeColor = "white"
+                showTileOutlines = true
+                exportIncludesOutlines = true
+            }
+        }
+    }
+    
+    public func setSidebarMode(_ mode: SidebarMode) {
+        guard sidebarMode != mode else { return }
+        sidebarMode = mode
+        if mode == .simple && matchedTilesCount == 0 {
+            applySimplePreset(detailLevel: simpleDetailLevel, triggerPrepare: targetCGImage != nil)
+        }
+    }
+    
+    public func applySimplePreset(detailLevel: SimpleDetailLevel, triggerPrepare: Bool = true) {
+        isApplyingPreset = true
+        simpleDetailLevel = detailLevel
+        
+        shapeType = .quadtree
+        quadtreeAlgorithm = "adaptive"
+        quadtreeBalanced = true
+        quadtreeMinTileDim = 12.0
+        
+        switch detailLevel {
+        case .coarse:
+            tilesAcross = 10
+            tilesDown = 8
+            quadtreeMaxDepth = 2
+            quadtreeThreshold = 0.14
+        case .balanced:
+            tilesAcross = 16
+            tilesDown = 10
+            quadtreeMaxDepth = 3
+            quadtreeThreshold = 0.18
+        case .fine:
+            tilesAcross = 20
+            tilesDown = 14
+            quadtreeMaxDepth = 4
+            quadtreeThreshold = 0.28
+        }
+        
+        edgeWeight = 0.25
+        colorTransferStrength = 0.15
+        maxReuse = 4
+        minDistance = 4
+        exportPreset = 3000
+        exportIsCustom = false
+        exportFormat = MosaicExportFormat.heic.isSupported
+            ? MosaicExportFormat.heic.rawValue
+            : MosaicExportFormat.png.rawValue
+        
+        isApplyingPreset = false
+        
+        if triggerPrepare && targetCGImage != nil {
+            prepareTiles()
+        }
     }
     
     // MARK: - Recent Projects

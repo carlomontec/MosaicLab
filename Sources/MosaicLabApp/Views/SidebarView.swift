@@ -12,6 +12,16 @@ public struct SidebarView: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                Picker("Mode", selection: Binding(
+                    get: { viewModel.sidebarMode },
+                    set: { viewModel.setSidebarMode($0) }
+                )) {
+                    Text("Simple").tag(SidebarMode.simple)
+                    Text("Advanced").tag(SidebarMode.advanced)
+                }
+                .pickerStyle(.segmented)
+                .disabled(viewModel.isRunning)
+                
                 // Section 1: Target Image
                 GroupBox(label: Label("Original Image", systemImage: "photo")) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -20,7 +30,11 @@ public struct SidebarView: View {
                     .padding(.top, 4)
                 }
                 
-                // Section 2: Tile Shapes
+                if viewModel.sidebarMode == .simple {
+                    photoSourcesSection
+                    simpleStyleSection
+                } else {
+                    // Section 2: Tile Shapes
                 GroupBox(label: Label("Tile Shapes", systemImage: "square.grid.2x2")) {
                     VStack(alignment: .leading, spacing: 12) {
                         if viewModel.hasCompletedTiles {
@@ -323,231 +337,7 @@ public struct SidebarView: View {
                     .padding(.top, 4)
                 }
                 
-                // Section 3: Photo Sources
-                GroupBox(label: Label("Photo Sources", systemImage: "photo.stack")) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        // Source 1: Apple Photos
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Toggle(isOn: Binding(
-                                    get: { viewModel.useApplePhotos },
-                                    set: { newVal in
-                                        if newVal != viewModel.useApplePhotos {
-                                            viewModel.proposeLayoutChange(description: "Apple Photos Source") {
-                                                viewModel.useApplePhotos = newVal
-                                            }
-                                        }
-                                    }
-                                )) {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "photo.stack")
-                                            .foregroundColor(.accentColor)
-                                        Text("Apple Photos")
-                                            .fontWeight(.medium)
-                                    }
-                                }
-                                .toggleStyle(.checkbox)
-                                .disabled(viewModel.isRunning)
-                                
-                                Spacer()
-                                
-                                if viewModel.useApplePhotos && viewModel.isPhotosAuthorized {
-                                    Button(action: {
-                                        viewModel.refreshPhotosAuthorization()
-                                    }) {
-                                        Image(systemName: "arrow.clockwise")
-                                            .font(.caption2)
-                                            .foregroundColor(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(viewModel.isRunning || viewModel.isLoadingPhotos)
-                                    .help("Refresh Photos library")
-                                }
-                            }
-                            
-                            if viewModel.useApplePhotos {
-                                if !viewModel.isPhotosAuthorized {
-                                    VStack(alignment: .leading, spacing: 6) {
-                                        Text("Photos access is required to use images from your Photos library.")
-                                            .font(.caption2)
-                                            .foregroundColor(.secondary)
-                                        Button("Connect Photos Library") {
-                                            viewModel.requestPhotosAccess()
-                                        }
-                                        .controlSize(.small)
-                                        .buttonStyle(.borderedProminent)
-                                    }
-                                    .padding(8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .fill(Color.accentColor.opacity(0.08))
-                                    )
-                                } else {
-                                    HStack {
-                                        Text("Album:")
-                                            .font(.caption)
-                                        Spacer()
-                                        Picker("", selection: Binding(
-                                            get: { viewModel.selectedAlbumID },
-                                            set: { newAlbum in
-                                                if newAlbum != viewModel.selectedAlbumID {
-                                                    viewModel.proposeLayoutChange(description: "Photos Album Selection") {
-                                                        viewModel.selectedAlbumID = newAlbum
-                                                    }
-                                                }
-                                            }
-                                        )) {
-                                            ForEach(viewModel.availableAlbums) { album in
-                                                Label("\(album.title) (\(album.count))", systemImage: album.iconName)
-                                                    .tag(album.id)
-                                            }
-                                        }
-                                        .pickerStyle(.menu)
-                                        .disabled(viewModel.isRunning || viewModel.isLoadingPhotos)
-                                    }
-                                    
-                                    HStack {
-                                        if viewModel.isLoadingPhotos {
-                                            ProgressView().controlSize(.mini)
-                                            Text("Loading album...")
-                                                .font(.caption2)
-                                                .foregroundColor(.secondary)
-                                        } else {
-                                            Text("\(viewModel.applePhotosCandidateItems.count) photos in album")
-                                                .font(.caption2)
-                                                .foregroundColor(.secondary)
-                                        }
-                                        Spacer()
-                                    }
-                                }
-                            }
-                        }
-                        
-                        Divider()
-                        
-                        // Source 2: Local Folders
-                        VStack(alignment: .leading, spacing: 6) {
-                            Toggle(isOn: Binding(
-                                get: { viewModel.useLocalFolders },
-                                set: { newVal in
-                                    if newVal != viewModel.useLocalFolders {
-                                        viewModel.proposeLayoutChange(description: "Local Folders Source") {
-                                            viewModel.useLocalFolders = newVal
-                                        }
-                                    }
-                                }
-                            )) {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "folder")
-                                        .foregroundColor(.accentColor)
-                                    Text("Local Folders")
-                                        .fontWeight(.medium)
-                                }
-                            }
-                            .toggleStyle(.checkbox)
-                            .disabled(viewModel.isRunning)
-                            
-                            if viewModel.useLocalFolders {
-                            if viewModel.sourceFolders.isEmpty {
-                                Text("No folders added yet.\nDrag & drop folders here or click + Add Folder.")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                    .padding(.vertical, 4)
-                            } else {
-                                ForEach(viewModel.sourceFolders, id: \.self) { folder in
-                                    HStack {
-                                        Image(systemName: "folder.fill")
-                                            .foregroundColor(.accentColor)
-                                            .font(.caption)
-                                        Text(folder.lastPathComponent)
-                                            .font(.caption)
-                                            .lineLimit(1)
-                                            .truncationMode(.middle)
-                                        Spacer()
-                                        Button(action: {
-                                            viewModel.proposeLayoutChange(description: "Remove Folder (\(folder.lastPathComponent))") {
-                                                viewModel.removeSourceFolder(folder)
-                                            }
-                                        }) {
-                                            Image(systemName: "trash")
-                                                .font(.caption2)
-                                                .foregroundColor(.secondary)
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                    .padding(.vertical, 2)
-                                }
-                            }
-                            
-                            HStack {
-                                Button("+ Add Folder...") {
-                                    chooseSourceFolder()
-                                }
-                                .controlSize(.small)
-                                .disabled(viewModel.isRunning)
-                                
-                                Spacer()
-                                
-                                if !viewModel.localCandidateItems.isEmpty {
-                                    Text("\(viewModel.localCandidateItems.count) photos")
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-                        }
-                    }
-                        
-                        Divider()
-                        
-                        // Pool Summary & Breakdown
-                        HStack {
-                            Text("Total Pool:")
-                                .font(.caption)
-                                .fontWeight(.medium)
-                            Spacer()
-                            Text("\(viewModel.candidateItems.count) photos")
-                                .font(.caption)
-                                .fontWeight(.semibold)
-                                .monospacedDigit()
-                        }
-                        
-                        if !viewModel.formatBreakdownText.isEmpty {
-                            Text(viewModel.formatBreakdownText)
-                                .font(.caption2)
-                                .foregroundColor(.secondary)
-                        }
-                        
-                        if !viewModel.candidateItems.isEmpty && viewModel.totalTilesCount > 0 && viewModel.candidateItems.count < viewModel.totalTilesCount {
-                            HStack(alignment: .top, spacing: 6) {
-                                Image(systemName: "lightbulb.fill")
-                                    .foregroundColor(.orange)
-                                    .font(.caption)
-                                Text("Tip: You have fewer photos (\(viewModel.candidateItems.count)) than tiles (\(viewModel.totalTilesCount)). For best results, set Max Reuse to Unlimited and Blend to 15–25%.")
-                                    .font(.caption2)
-                                    .foregroundColor(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            .padding(6)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(Color.orange.opacity(0.1))
-                            )
-                        }
-                    }
-                    .padding(.top, 4)
-                }
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(viewModel.isSourcesDropTargeted ? Color.accentColor : Color.clear, lineWidth: 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(viewModel.isSourcesDropTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
-                        )
-                )
-                .onDrop(of: [.fileURL], isTargeted: $viewModel.isSourcesDropTargeted) { providers in
-                    handleDroppedSources(providers)
-                    return true
-                }
+                photoSourcesSection
                 
                 // Section 4: Image Usage Constraints
                 GroupBox(label: Label("Placement Rules", systemImage: "slider.horizontal.3")) {
@@ -660,6 +450,7 @@ public struct SidebarView: View {
                     }
                     .padding(.top, 4)
                 }
+                } // end advanced mode
                 
                 // Section 5: Memory Safety Badge & Cache Settings
                 HStack {
@@ -686,6 +477,310 @@ public struct SidebarView: View {
             .padding()
         }
         .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+    }
+    
+    @ViewBuilder
+    private var simpleStyleSection: some View {
+        GroupBox(label: Label("Mosaic Style", systemImage: "sparkles")) {
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Detail Level:")
+                        .font(.caption)
+                    Picker("Detail Level", selection: Binding(
+                        get: { viewModel.simpleDetailLevel },
+                        set: { newLevel in
+                            if newLevel != viewModel.simpleDetailLevel {
+                                viewModel.proposeLayoutChange(description: "Detail Level to \(newLevel.rawValue)") {
+                                    viewModel.applySimplePreset(detailLevel: newLevel)
+                                }
+                            }
+                        }
+                    )) {
+                        ForEach(SimpleDetailLevel.allCases, id: \.self) { level in
+                            Text(level.rawValue).tag(level)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(viewModel.isRunning)
+                }
+                
+                if viewModel.totalTilesCount > 0 {
+                    HStack {
+                        Text("Total Tiles:")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                        Spacer()
+                        Text("\(viewModel.totalTilesCount)")
+                            .font(.caption2)
+                            .fontWeight(.semibold)
+                            .monospacedDigit()
+                    }
+                }
+                
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Color Style:")
+                        .font(.caption)
+                    Picker("Color Style", selection: Binding(
+                        get: { viewModel.colorMetric == .monochrome },
+                        set: { isBW in
+                            let nextMetric: MosaicColorMetric = isBW ? .monochrome : .riemersma
+                            if nextMetric != viewModel.colorMetric {
+                                let label = isBW ? "Black & White" : "Color"
+                                viewModel.proposeLayoutChange(description: "Color Style to \(label)") {
+                                    viewModel.colorMetric = nextMetric
+                                }
+                            }
+                        }
+                    )) {
+                        Text("Color").tag(false)
+                        Text("Black & White").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(viewModel.isRunning)
+                }
+                
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Tile Outlines:")
+                        .font(.caption)
+                    Picker("Tile Outlines", selection: $viewModel.simpleOutlineStyle) {
+                        ForEach(SimpleOutlineStyle.allCases, id: \.self) { style in
+                            Text(style.rawValue).tag(style)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+    
+    @ViewBuilder
+    private var photoSourcesSection: some View {
+        // Section 3: Photo Sources
+        GroupBox(label: Label("Photo Sources", systemImage: "photo.stack")) {
+            VStack(alignment: .leading, spacing: 10) {
+                // Source 1: Apple Photos
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Toggle(isOn: Binding(
+                            get: { viewModel.useApplePhotos },
+                            set: { newVal in
+                                if newVal != viewModel.useApplePhotos {
+                                    viewModel.proposeLayoutChange(description: "Apple Photos Source") {
+                                        viewModel.useApplePhotos = newVal
+                                    }
+                                }
+                            }
+                        )) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "photo.stack")
+                                    .foregroundColor(.accentColor)
+                                Text("Apple Photos")
+                                    .fontWeight(.medium)
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                        .disabled(viewModel.isRunning)
+                        
+                        Spacer()
+                        
+                        if viewModel.useApplePhotos && viewModel.isPhotosAuthorized {
+                            Button(action: {
+                                viewModel.refreshPhotosAuthorization()
+                            }) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(viewModel.isRunning || viewModel.isLoadingPhotos)
+                            .help("Refresh Photos library")
+                        }
+                    }
+                    
+                    if viewModel.useApplePhotos {
+                        if !viewModel.isPhotosAuthorized {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Photos access is required to use images from your Photos library.")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                                Button("Connect Photos Library") {
+                                    viewModel.requestPhotosAccess()
+                                }
+                                .controlSize(.small)
+                                .buttonStyle(.borderedProminent)
+                            }
+                            .padding(8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.accentColor.opacity(0.08))
+                            )
+                        } else {
+                            HStack {
+                                Text("Album:")
+                                    .font(.caption)
+                                Spacer()
+                                Picker("", selection: Binding(
+                                    get: { viewModel.selectedAlbumID },
+                                    set: { newAlbum in
+                                        if newAlbum != viewModel.selectedAlbumID {
+                                            viewModel.proposeLayoutChange(description: "Photos Album Selection") {
+                                                viewModel.selectedAlbumID = newAlbum
+                                            }
+                                        }
+                                    }
+                                )) {
+                                    ForEach(viewModel.availableAlbums) { album in
+                                        Label("\(album.title) (\(album.count))", systemImage: album.iconName)
+                                            .tag(album.id)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .disabled(viewModel.isRunning || viewModel.isLoadingPhotos)
+                            }
+                            
+                            HStack {
+                                if viewModel.isLoadingPhotos {
+                                    ProgressView().controlSize(.mini)
+                                    Text("Loading album...")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                } else {
+                                    Text("\(viewModel.applePhotosCandidateItems.count) photos in album")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer()
+                            }
+                        }
+                    }
+                }
+                
+                Divider()
+                
+                // Source 2: Local Folders
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(isOn: Binding(
+                        get: { viewModel.useLocalFolders },
+                        set: { newVal in
+                            if newVal != viewModel.useLocalFolders {
+                                viewModel.proposeLayoutChange(description: "Local Folders Source") {
+                                    viewModel.useLocalFolders = newVal
+                                }
+                            }
+                        }
+                    )) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder")
+                                .foregroundColor(.accentColor)
+                            Text("Local Folders")
+                                .fontWeight(.medium)
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(viewModel.isRunning)
+                    
+                    if viewModel.useLocalFolders {
+                        if viewModel.sourceFolders.isEmpty {
+                            Text("No folders added yet.\nDrag & drop folders here or click + Add Folder.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .padding(.vertical, 4)
+                        } else {
+                            ForEach(viewModel.sourceFolders, id: \.self) { folder in
+                                HStack {
+                                    Image(systemName: "folder.fill")
+                                        .foregroundColor(.accentColor)
+                                        .font(.caption)
+                                    Text(folder.lastPathComponent)
+                                        .font(.caption)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer()
+                                    Button(action: {
+                                        viewModel.proposeLayoutChange(description: "Remove Folder (\(folder.lastPathComponent))") {
+                                            viewModel.removeSourceFolder(folder)
+                                        }
+                                    }) {
+                                        Image(systemName: "trash")
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                        
+                        HStack {
+                            Button("+ Add Folder...") {
+                                chooseSourceFolder()
+                            }
+                            .controlSize(.small)
+                            .disabled(viewModel.isRunning)
+                            
+                            Spacer()
+                            
+                            if !viewModel.localCandidateItems.isEmpty {
+                                Text("\(viewModel.localCandidateItems.count) photos")
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+                }
+                
+                Divider()
+                
+                // Pool Summary & Breakdown
+                HStack {
+                    Text("Total Pool:")
+                        .font(.caption)
+                        .fontWeight(.medium)
+                    Spacer()
+                    Text("\(viewModel.candidateItems.count) photos")
+                        .font(.caption)
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                }
+                
+                if !viewModel.formatBreakdownText.isEmpty {
+                    Text(viewModel.formatBreakdownText)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                }
+                
+                if !viewModel.candidateItems.isEmpty && viewModel.totalTilesCount > 0 && viewModel.candidateItems.count < viewModel.totalTilesCount {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: "lightbulb.fill")
+                            .foregroundColor(.orange)
+                            .font(.caption)
+                        Text("Tip: You have fewer photos (\(viewModel.candidateItems.count)) than tiles (\(viewModel.totalTilesCount)). For best results, set Max Reuse to Unlimited and Blend to 15–25%.")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.orange.opacity(0.1))
+                    )
+                }
+            }
+            .padding(.top, 4)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(viewModel.isSourcesDropTargeted ? Color.accentColor : Color.clear, lineWidth: 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(viewModel.isSourcesDropTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
+                )
+        )
+        .onDrop(of: [.fileURL], isTargeted: $viewModel.isSourcesDropTargeted) { providers in
+            handleDroppedSources(providers)
+            return true
+        }
     }
     
     private func chooseSourceFolder() {
