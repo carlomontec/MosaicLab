@@ -233,7 +233,7 @@ public struct MainWindowView: View {
             AboutView()
         }
         .sheet(isPresented: $viewModel.isSettingsPresented) {
-            SettingsView()
+            SettingsView(showsDoneButton: true)
                 .environmentObject(viewModel)
         }
         .popover(item: $viewModel.selectedTile) { tile in

@@ -7,11 +7,15 @@ import AppKit
 public struct SettingsView: View {
     @EnvironmentObject private var viewModel: MosaicViewModel
     @Environment(\.dismiss) private var dismiss
+    private let showsDoneButton: Bool
     
-    public init() {}
+    public init(showsDoneButton: Bool = false) {
+        self.showsDoneButton = showsDoneButton
+    }
     
     public var body: some View {
-        Form {
+        VStack(spacing: 0) {
+            Form {
             Section(header: Text("Memory (RAM) Cache").font(.headline)) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -123,6 +127,27 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        
+        if showsDoneButton {
+            Divider()
+            HStack {
+                Spacer()
+                Button("Done") {
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .controlSize(.regular)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(
+                Button("") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+            )
+        }
+        }
         .frame(minWidth: 460, minHeight: 380)
         .onAppear {
             viewModel.updateCacheStatistics()
