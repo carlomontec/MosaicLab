@@ -579,7 +579,11 @@ public struct SidebarView: View {
                                     .fontWeight(.medium)
                             }
                         }
+                        #if os(macOS)
                         .toggleStyle(.checkbox)
+                        #else
+                        .toggleStyle(.switch)
+                        #endif
                         .disabled(viewModel.isRunning)
                         
                         Spacer()
@@ -677,7 +681,11 @@ public struct SidebarView: View {
                                 .fontWeight(.medium)
                         }
                     }
+                    #if os(macOS)
                     .toggleStyle(.checkbox)
+                    #else
+                    .toggleStyle(.switch)
+                    #endif
                     .disabled(viewModel.isRunning)
                     
                     if viewModel.useLocalFolders {

@@ -1,0 +1,361 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000010000000000000001 /* MosaicLabApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* MosaicLabApp.swift */; };
+		AA0000010000000000000002 /* SwiftUICompatibility.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000002 /* SwiftUICompatibility.swift */; };
+		AA0000010000000000000003 /* MosaicViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000003 /* MosaicViewModel.swift */; };
+		AA0000010000000000000004 /* AboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000004 /* AboutView.swift */; };
+		AA0000010000000000000005 /* ColorTransferInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000005 /* ColorTransferInfoView.swift */; };
+		AA0000010000000000000006 /* EdgeMatchingInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000006 /* EdgeMatchingInfoView.swift */; };
+		AA0000010000000000000007 /* ExportSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000007 /* ExportSheetView.swift */; };
+		AA0000010000000000000008 /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000008 /* MainWindowView.swift */; };
+		AA0000010000000000000009 /* MosaicCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000009 /* MosaicCanvasView.swift */; };
+		AA000001000000000000000A /* QuadtreeInfoView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000A /* QuadtreeInfoView.swift */; };
+		AA000001000000000000000B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000B /* SettingsView.swift */; };
+		AA000001000000000000000C /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000C /* SidebarView.swift */; };
+		AA000001000000000000000D /* TargetImageWell.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000D /* TargetImageWell.swift */; };
+		AA000001000000000000000E /* TileDetailPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000E /* TileDetailPopover.swift */; };
+		AA000001000000000000000F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BB000001000000000000000F /* Assets.xcassets */; };
+		AA0000010000000000000010 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000010 /* PrivacyInfo.xcprivacy */; };
+		AA0000010000000000000011 /* MosaicLabKit in Frameworks */ = {isa = PBXBuildFile; productRef = EE0000010000000000000001 /* MosaicLabKit */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		BB0000010000000000000000 /* MosaicLab.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MosaicLab.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000010000000000000001 /* MosaicLabApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicLabApp.swift; sourceTree = "<group>"; };
+		BB0000010000000000000002 /* SwiftUICompatibility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftUICompatibility.swift; sourceTree = "<group>"; };
+		BB0000010000000000000003 /* MosaicViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicViewModel.swift; sourceTree = "<group>"; };
+		BB0000010000000000000004 /* AboutView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AboutView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000005 /* ColorTransferInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorTransferInfoView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000006 /* EdgeMatchingInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EdgeMatchingInfoView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000007 /* ExportSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportSheetView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000008 /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
+		BB0000010000000000000009 /* MosaicCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MosaicCanvasView.swift; sourceTree = "<group>"; };
+		BB000001000000000000000A /* QuadtreeInfoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuadtreeInfoView.swift; sourceTree = "<group>"; };
+		BB000001000000000000000B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		BB000001000000000000000C /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
+		BB000001000000000000000D /* TargetImageWell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetImageWell.swift; sourceTree = "<group>"; };
+		BB000001000000000000000E /* TileDetailPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileDetailPopover.swift; sourceTree = "<group>"; };
+		BB000001000000000000000F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BB0000010000000000000010 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BB0000010000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		BB0000010000000000000012 /* MosaicLab-iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "MosaicLab-iOS.entitlements"; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		CC0000010000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000011 /* MosaicLabKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		DD0000010000000000000000 = {
+			isa = PBXGroup;
+			children = (
+				DD0000010000000000000001 /* Sources */,
+				DD0000010000000000000006 /* AppStore */,
+				DD0000010000000000000008 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000001 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				DD0000010000000000000002 /* MosaicLabApp */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000002 /* MosaicLabApp */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000001 /* MosaicLabApp.swift */,
+				DD0000010000000000000003 /* Platform */,
+				DD0000010000000000000004 /* ViewModels */,
+				DD0000010000000000000005 /* Views */,
+			);
+			path = MosaicLabApp;
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000003 /* Platform */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000002 /* SwiftUICompatibility.swift */,
+			);
+			path = Platform;
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000004 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000003 /* MosaicViewModel.swift */,
+			);
+			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000005 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000004 /* AboutView.swift */,
+				BB0000010000000000000005 /* ColorTransferInfoView.swift */,
+				BB0000010000000000000006 /* EdgeMatchingInfoView.swift */,
+				BB0000010000000000000007 /* ExportSheetView.swift */,
+				BB0000010000000000000008 /* MainWindowView.swift */,
+				BB0000010000000000000009 /* MosaicCanvasView.swift */,
+				BB000001000000000000000A /* QuadtreeInfoView.swift */,
+				BB000001000000000000000B /* SettingsView.swift */,
+				BB000001000000000000000C /* SidebarView.swift */,
+				BB000001000000000000000D /* TargetImageWell.swift */,
+				BB000001000000000000000E /* TileDetailPopover.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000006 /* AppStore */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000010 /* PrivacyInfo.xcprivacy */,
+				DD0000010000000000000007 /* iOS */,
+			);
+			path = AppStore;
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000007 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				BB000001000000000000000F /* Assets.xcassets */,
+				BB0000010000000000000011 /* Info.plist */,
+				BB0000010000000000000012 /* MosaicLab-iOS.entitlements */,
+			);
+			path = iOS;
+			sourceTree = "<group>";
+		};
+		DD0000010000000000000008 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				BB0000010000000000000000 /* MosaicLab.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		FF0000010000000000000001 /* MosaicLab */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 110000010000000000000002 /* Build configuration list for PBXNativeTarget "MosaicLab" */;
+			buildPhases = (
+				CC0000010000000000000002 /* Sources */,
+				CC0000010000000000000001 /* Frameworks */,
+				CC0000010000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = MosaicLab;
+			packageProductDependencies = (
+				EE0000010000000000000001 /* MosaicLabKit */,
+			);
+			productName = MosaicLab;
+			productReference = BB0000010000000000000000 /* MosaicLab.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		FF0000010000000000000000 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+			};
+			buildConfigurationList = 110000010000000000000001 /* Build configuration list for PBXProject "MosaicLab" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = DD0000010000000000000000;
+			packageReferences = (
+				EE0000010000000000000002 /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = DD0000010000000000000008 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				FF0000010000000000000001 /* MosaicLab */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CC0000010000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA000001000000000000000F /* Assets.xcassets in Resources */,
+				AA0000010000000000000010 /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		CC0000010000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000010000000000000001 /* MosaicLabApp.swift in Sources */,
+				AA0000010000000000000002 /* SwiftUICompatibility.swift in Sources */,
+				AA0000010000000000000003 /* MosaicViewModel.swift in Sources */,
+				AA0000010000000000000004 /* AboutView.swift in Sources */,
+				AA0000010000000000000005 /* ColorTransferInfoView.swift in Sources */,
+				AA0000010000000000000006 /* EdgeMatchingInfoView.swift in Sources */,
+				AA0000010000000000000007 /* ExportSheetView.swift in Sources */,
+				AA0000010000000000000008 /* MainWindowView.swift in Sources */,
+				AA0000010000000000000009 /* MosaicCanvasView.swift in Sources */,
+				AA000001000000000000000A /* QuadtreeInfoView.swift in Sources */,
+				AA000001000000000000000B /* SettingsView.swift in Sources */,
+				AA000001000000000000000C /* SidebarView.swift in Sources */,
+				AA000001000000000000000D /* TargetImageWell.swift in Sources */,
+				AA000001000000000000000E /* TileDetailPopover.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		220000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		220000010000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MTL_FAST_MATH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		220000010000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "AppStore/iOS/MosaicLab-iOS.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "AppStore/iOS/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.3.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.carlomontec.mosaiclab;
+				PRODUCT_NAME = MosaicLab;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		220000010000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = "AppStore/iOS/MosaicLab-iOS.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 3;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "AppStore/iOS/Info.plist";
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.3.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.carlomontec.mosaiclab;
+				PRODUCT_NAME = MosaicLab;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		110000010000000000000001 /* Build configuration list for PBXProject "MosaicLab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				220000010000000000000001 /* Debug */,
+				220000010000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		110000010000000000000002 /* Build configuration list for PBXNativeTarget "MosaicLab" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				220000010000000000000003 /* Debug */,
+				220000010000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		EE0000010000000000000002 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		EE0000010000000000000001 /* MosaicLabKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = EE0000010000000000000002 /* XCLocalSwiftPackageReference "." */;
+			productName = MosaicLabKit;
+		};
+/* End XCSwiftPackageProductDependency section */
+
+	};
+	rootObject = FF0000010000000000000000 /* Project object */;
+}

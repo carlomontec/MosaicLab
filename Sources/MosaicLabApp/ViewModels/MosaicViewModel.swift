@@ -1750,6 +1750,10 @@ public final class MosaicViewModel: ObservableObject {
             self.saveProject(to: finalURL, completion: completion)
         }
     }
+    #else
+    public func saveProjectAsPrompt(completion: ((Bool) -> Void)? = nil) {
+        completion?(false)
+    }
     #endif
     
     public func saveProject(to destinationURL: URL, completion: ((Bool) -> Void)? = nil) {

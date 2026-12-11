@@ -82,14 +82,11 @@ public struct AboutView: View {
             
             // Footer & Link
             HStack {
-                Button(action: {
-                    if let url = URL(string: "https://github.com/carlomontec/MosaicLab") {
-                        NSWorkspace.shared.open(url)
+                if let url = URL(string: "https://github.com/carlomontec/MosaicLab") {
+                    Link(destination: url) {
+                        Label("GitHub Project", systemImage: "link")
                     }
-                }) {
-                    Label("GitHub Project", systemImage: "link")
                 }
-                .buttonStyle(.link)
                 
                 Spacer()
                 

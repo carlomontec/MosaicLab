@@ -147,7 +147,7 @@ public struct MainWindowView: View {
                     .frame(maxWidth: 360)
                     .background(
                         RoundedRectangle(cornerRadius: 12)
-                            .fill(Color(nsColor: .windowBackgroundColor))
+                            .fill(Color.platformWindowBackground)
                             .shadow(color: Color.black.opacity(0.2), radius: 10, y: 5)
                     )
                 }

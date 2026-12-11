@@ -89,6 +89,7 @@ public struct TileDetailPopover: View {
                         .disabled(viewModel.isRunning)
                         .help("Choose any photo from disk to place in this tile")
                         
+                        #if os(macOS)
                         // Reveal in Finder (for local files)
                         if imageURL.isFileURL {
                             Button(action: {
@@ -100,6 +101,7 @@ public struct TileDetailPopover: View {
                             .buttonStyle(.bordered)
                             .help("Reveal original photo in Finder")
                         }
+                        #endif
                     }
                     .padding(.top, 4)
                 }
