@@ -2,7 +2,7 @@
 
 > **Branch**: `feat/ios-ipados-port` (branched from `main` at `908717d`, right after `v0.3.0` + App Sandbox prep)
 > **Minimum Target**: iOS / iPadOS 16.0 (`TARGETED_DEVICE_FAMILY = "1,2"`, Universal iPhone & iPad)
-> **Status**: **Phase 1 Complete** (green iOS Simulator build + 35/35 macOS tests passing)
+> **Status**: **Phase 1, Phase 2 & Phase 3 Implemented** (iOS/iPadOS 16+ port)
 
 ---
 

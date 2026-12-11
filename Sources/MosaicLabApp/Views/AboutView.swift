@@ -1,6 +1,8 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+#else
+import UIKit
 #endif
 
 public struct AboutView: View {
@@ -9,6 +11,33 @@ public struct AboutView: View {
     public init() {}
     
     public var body: some View {
+        #if os(macOS)
+        aboutContent
+            .padding(26)
+            .frame(width: 480)
+        #else
+        NavigationStack {
+            ScrollView {
+                aboutContent
+                    .padding(20)
+                    .frame(maxWidth: 520)
+                    .frame(maxWidth: .infinity)
+            }
+            .navigationTitle("About MosaicLab")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        #endif
+    }
+    
+    @ViewBuilder
+    private var aboutContent: some View {
         VStack(spacing: 20) {
             // App Icon
             #if os(macOS)
@@ -19,11 +48,19 @@ public struct AboutView: View {
                     .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 3)
             }
             #else
-            Image(systemName: "photo.on.rectangle.angled")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 64, height: 64)
-                .foregroundColor(.accentColor)
+            if let iconImage = UIImage(named: "AppIcon") {
+                Image(uiImage: iconImage)
+                    .resizable()
+                    .frame(width: 80, height: 80)
+                    .cornerRadius(18)
+                    .shadow(color: .black.opacity(0.15), radius: 6, x: 0, y: 3)
+            } else {
+                Image(systemName: "photo.on.rectangle.angled")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 64, height: 64)
+                    .foregroundColor(.accentColor)
+            }
             #endif
             
             // Header
@@ -60,9 +97,15 @@ public struct AboutView: View {
                         .font(.caption)
                         .fontWeight(.semibold)
                         .foregroundColor(.secondary)
+                    #if os(macOS)
                     Text("Engineered by Carlo Monjaraz-Tec (2026) using native macOS technologies:")
                         .font(.caption)
                         .foregroundColor(.secondary)
+                    #else
+                    Text("Engineered by Carlo Monjaraz-Tec (2026) using native Apple Silicon technologies:")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    #endif
                     
                     VStack(alignment: .leading, spacing: 2) {
                         bulletPoint("Adaptive quadtree subdivision (Julia range & color divergence) with 2:1 neighbor balancing")
@@ -90,15 +133,15 @@ public struct AboutView: View {
                 
                 Spacer()
                 
+                #if os(macOS)
                 Button("OK") {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
                 .controlSize(.regular)
+                #endif
             }
         }
-        .padding(26)
-        .frame(width: 480)
     }
     
     private static var appVersionLabel: String {

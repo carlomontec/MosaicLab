@@ -14,8 +14,57 @@ public struct SettingsView: View {
     }
     
     public var body: some View {
+        #if os(macOS)
         VStack(spacing: 0) {
-            Form {
+            settingsForm
+            if showsDoneButton {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.regular)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(
+                    Button("") { dismiss() }
+                        .keyboardShortcut(.cancelAction)
+                        .opacity(0)
+                        .allowsHitTesting(false)
+                )
+            }
+        }
+        .frame(minWidth: 460, minHeight: 380)
+        .onAppear {
+            viewModel.updateCacheStatistics()
+        }
+        #else
+        NavigationStack {
+            settingsForm
+                .navigationTitle("Cache Settings")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if showsDoneButton {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") {
+                                dismiss()
+                            }
+                        }
+                    }
+                }
+        }
+        .onAppear {
+            viewModel.updateCacheStatistics()
+        }
+        #endif
+    }
+    
+    @ViewBuilder
+    private var settingsForm: some View {
+        Form {
             Section(header: Text("Memory (RAM) Cache").font(.headline)) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -67,6 +116,7 @@ public struct SettingsView: View {
                             .foregroundColor(.accentColor)
                     }
                     
+                    #if os(macOS)
                     Text("\(viewModel.diskCachePhotosCount) preprocessed photo descriptors saved in SQLite on your Mac. When reopening MosaicLab or matching new targets, pre-analyzed photos load in milliseconds.")
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -80,6 +130,20 @@ public struct SettingsView: View {
                         Text("Unlimited").tag(0)
                     }
                     .pickerStyle(.menu)
+                    #else
+                    Text("\(viewModel.diskCachePhotosCount) preprocessed photo descriptors saved locally on your device. When reopening MosaicLab or matching new targets, pre-analyzed photos load in milliseconds.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    
+                    Picker("Maximum Disk Cache Size:", selection: $viewModel.maxDiskBytesLimit) {
+                        Text("500 MB (Default)").tag(500 * 1024 * 1024)
+                        Text("1 GB").tag(1024 * 1024 * 1024)
+                        Text("2 GB").tag(2 * 1024 * 1024 * 1024)
+                        Text("5 GB").tag(5 * 1024 * 1024 * 1024)
+                        Text("Unlimited").tag(0)
+                    }
+                    .pickerStyle(.menu)
+                    #endif
                     
                     HStack(spacing: 12) {
                         Button(role: .destructive, action: {
@@ -94,7 +158,11 @@ public struct SettingsView: View {
                             }
                             Button("Cancel", role: .cancel) {}
                         } message: {
+                            #if os(macOS)
                             Text("This will delete all saved descriptor files in ~/Library/Caches. Photos will need to be re-analyzed on future runs.")
+                            #else
+                            Text("This will delete all saved descriptor files from device storage. Photos will need to be re-analyzed on future runs.")
+                            #endif
                         }
                         
                         #if os(macOS)
@@ -113,9 +181,15 @@ public struct SettingsView: View {
             
             Section(header: Text("Tile Thumbnail Cache").font(.headline)) {
                 VStack(alignment: .leading, spacing: 6) {
+                    #if os(macOS)
                     Text("Display thumbnails (256px) are cached in memory for Retina-sharp canvas blitting. If macOS reports high memory pressure, thumbnails evict automatically.")
                         .font(.caption)
                         .foregroundColor(.secondary)
+                    #else
+                    Text("Display thumbnails (256px) are cached in memory for Retina-sharp canvas blitting. Under system memory pressure, thumbnails evict automatically.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    #endif
                     
                     Button("Clear All Caches (RAM & Disk)") {
                         viewModel.clearAllCaches()
@@ -127,30 +201,5 @@ public struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        
-        if showsDoneButton {
-            Divider()
-            HStack {
-                Spacer()
-                Button("Done") {
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .controlSize(.regular)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .background(
-                Button("") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .opacity(0)
-                    .allowsHitTesting(false)
-            )
-        }
-        }
-        .frame(minWidth: 460, minHeight: 380)
-        .onAppear {
-            viewModel.updateCacheStatistics()
-        }
     }
 }

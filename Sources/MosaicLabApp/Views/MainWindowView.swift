@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 #endif
@@ -6,6 +7,9 @@ import MosaicLabKit
 
 public struct MainWindowView: View {
     @EnvironmentObject private var viewModel: MosaicViewModel
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
     
     public init() {}
     
@@ -19,99 +23,22 @@ public struct MainWindowView: View {
                 MosaicCanvasView()
                     .frame(minWidth: 500, minHeight: 450)
             }
+            .toolbar {
+                macOSToolbarContent
+            }
+            .popover(item: $viewModel.selectedTile) { tile in
+                TileDetailPopover(tile: tile) {
+                    viewModel.selectedTile = nil
+                }
+                .environmentObject(viewModel)
+            }
             #else
-            NavigationSplitView {
-                SidebarView()
-            } detail: {
-                MosaicCanvasView()
+            if horizontalSizeClass == .compact {
+                compactNavigationBody
+            } else {
+                regularNavigationBody
             }
             #endif
-        }
-        .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                // Open Project
-                Button(action: {
-                    viewModel.requestOpenProjectPrompt()
-                }) {
-                    Image(systemName: "folder")
-                }
-                .help("Open Project (⌘O)")
-                .disabled(viewModel.isExporting)
-                
-                // Save Project
-                Button(action: {
-                    viewModel.saveProject()
-                }) {
-                    Image(systemName: "square.and.arrow.down")
-                }
-                .help("Save Project (⌘S)")
-                .disabled(viewModel.targetCGImage == nil || viewModel.isExporting)
-                
-                // About Button
-                Button(action: {
-                    viewModel.isAboutPresented = true
-                }) {
-                    Image(systemName: "info.circle")
-                }
-                .help("About MosaicLab")
-                .disabled(viewModel.isExporting || viewModel.isLoadingProject)
-            }
-            
-            ToolbarItem(placement: .principal) {
-                // Centered Status & Progress indicator
-                HStack(spacing: 8) {
-                    if (viewModel.isRunning && !viewModel.isPaused) || viewModel.isExporting || viewModel.isLoadingProject {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
-                    Text(viewModel.statusMessage)
-                        .font(.callout)
-                        .fontWeight(.medium)
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(Color.platformControlBackground.opacity(0.85))
-                        .shadow(color: Color.black.opacity(0.08), radius: 2, y: 1)
-                )
-            }
-            
-            ToolbarItemGroup(placement: .primaryAction) {
-                // Export Button
-                Button(action: {
-                    viewModel.isExportSheetPresented = true
-                }) {
-                    Label("Export...", systemImage: "square.and.arrow.up")
-                }
-                .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject)
-                .keyboardShortcut("e", modifiers: [.command])
-                
-                // Play / Pause matching (Top Right Corner)
-                Button(action: {
-                    viewModel.toggleMatching()
-                }) {
-                    Label(
-                        viewModel.isRunning ? (viewModel.isPaused ? "Resume" : "Pause") : "Start",
-                        systemImage: viewModel.isRunning ? (viewModel.isPaused ? "play.fill" : "pause.fill") : "play.fill"
-                    )
-                }
-                .disabled((!viewModel.canStart && !viewModel.isRunning) || viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
-                .keyboardShortcut("r", modifiers: [.command])
-
-                if viewModel.isRunning {
-                    Button(action: {
-                        viewModel.stopMatching()
-                    }) {
-                        Label(viewModel.isStopping ? "Stopping..." : "Stop", systemImage: "stop.fill")
-                    }
-                    .keyboardShortcut(".", modifiers: [.command])
-                    .disabled(viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
-                }
-            }
         }
         .overlay {
             if viewModel.isExporting {
@@ -236,13 +163,25 @@ public struct MainWindowView: View {
             SettingsView(showsDoneButton: true)
                 .environmentObject(viewModel)
         }
-        .popover(item: $viewModel.selectedTile) { tile in
-            TileDetailPopover(tile: tile) {
-                viewModel.selectedTile = nil
+        #if !os(macOS)
+        .onChange(of: horizontalSizeClass) { newSize in
+            if newSize != .compact {
+                viewModel.isControlsSheetPresented = false
             }
-            .environmentObject(viewModel)
         }
-        .alert("Clear Matched Tiles?", isPresented: $viewModel.showingLayoutChangeWarning) {
+        #endif
+        .alert("Clear Matched Tiles?", isPresented: Binding(
+            get: {
+                #if os(macOS)
+                return viewModel.showingLayoutChangeWarning
+                #else
+                return viewModel.showingLayoutChangeWarning && !viewModel.isControlsSheetPresented
+                #endif
+            },
+            set: { newValue in
+                if !newValue { viewModel.showingLayoutChangeWarning = false }
+            }
+        )) {
             Button("Save As New Project...") {
                 viewModel.saveAsBeforeLayoutChange()
             }
@@ -285,7 +224,354 @@ public struct MainWindowView: View {
         } message: {
             Text("Your mosaic has \(viewModel.matchedTilesCount) matched tiles that haven't been saved to a project file.")
         }
+        #if !os(macOS)
+        .background(
+            Color.clear
+                .fileImporter(
+                    isPresented: $viewModel.isProjectImporterPresented,
+                    allowedContentTypes: [.mosaicLabProjectType, UTType(filenameExtension: "macosaix"), .json, .zip].compactMap { $0 },
+                    allowsMultipleSelection: false
+                ) { result in
+                    if case .success(let urls) = result, let url = urls.first {
+                        viewModel.openProject(from: url)
+                    }
+                }
+        )
+        .background(
+            Color.clear
+                .fileExporter(
+                    isPresented: $viewModel.isProjectExporterPresented,
+                    document: viewModel.pendingProjectDocument,
+                    contentType: .mosaicLabProjectType,
+                    defaultFilename: viewModel.pendingProjectDefaultFilename
+                ) { result in
+                    viewModel.handleProjectExporterResult(result)
+                }
+                .onChange(of: viewModel.isProjectExporterPresented) { presented in
+                    if !presented {
+                        viewModel.handleProjectExporterDismissed()
+                    }
+                }
+        )
+        #endif
     }
+    
+    #if os(macOS)
+    @ToolbarContentBuilder
+    private var macOSToolbarContent: some ToolbarContent {
+        ToolbarItemGroup(placement: .navigation) {
+            Button(action: {
+                viewModel.requestOpenProjectPrompt()
+            }) {
+                Image(systemName: "folder")
+            }
+            .help("Open Project (⌘O)")
+            .disabled(viewModel.isExporting)
+            
+            Button(action: {
+                viewModel.saveProject()
+            }) {
+                Image(systemName: "square.and.arrow.down")
+            }
+            .help("Save Project (⌘S)")
+            .disabled(viewModel.targetCGImage == nil || viewModel.isExporting)
+            
+            Button(action: {
+                viewModel.isAboutPresented = true
+            }) {
+                Image(systemName: "info.circle")
+            }
+            .help("About MosaicLab")
+            .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+        }
+        
+        ToolbarItem(placement: .principal) {
+            statusPill
+        }
+        
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button(action: {
+                viewModel.isExportSheetPresented = true
+            }) {
+                Label("Export...", systemImage: "square.and.arrow.up")
+            }
+            .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject)
+            .keyboardShortcut("e", modifiers: [.command])
+            
+            Button(action: {
+                viewModel.toggleMatching()
+            }) {
+                Label(
+                    viewModel.isRunning ? (viewModel.isPaused ? "Resume" : "Pause") : "Start",
+                    systemImage: viewModel.isRunning ? (viewModel.isPaused ? "play.fill" : "pause.fill") : "play.fill"
+                )
+            }
+            .disabled((!viewModel.canStart && !viewModel.isRunning) || viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
+            .keyboardShortcut("r", modifiers: [.command])
+
+            if viewModel.isRunning {
+                Button(action: {
+                    viewModel.stopMatching()
+                }) {
+                    Label(viewModel.isStopping ? "Stopping..." : "Stop", systemImage: "stop.fill")
+                }
+                .keyboardShortcut(".", modifiers: [.command])
+                .disabled(viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
+            }
+        }
+    }
+    #endif
+    
+    @ViewBuilder
+    private var statusPill: some View {
+        HStack(spacing: 8) {
+            if (viewModel.isRunning && !viewModel.isPaused) || viewModel.isExporting || viewModel.isLoadingProject {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Text(viewModel.statusMessage)
+                .font(.callout)
+                .fontWeight(.medium)
+                .foregroundColor(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(
+            Capsule()
+                .fill(Color.platformControlBackground.opacity(0.85))
+                .shadow(color: Color.black.opacity(0.08), radius: 2, y: 1)
+        )
+    }
+    
+    #if !os(macOS)
+    @ViewBuilder
+    private var projectActionsMenu: some View {
+        Menu {
+            Button {
+                viewModel.requestNewProject()
+            } label: {
+                Label("New Project", systemImage: "doc.badge.plus")
+            }
+            .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+            
+            Button {
+                viewModel.requestOpenProjectPrompt()
+            } label: {
+                Label("Open Project...", systemImage: "folder")
+            }
+            .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+            
+            if !viewModel.recentProjectURLs.isEmpty {
+                Menu("Open Recent") {
+                    ForEach(viewModel.recentProjectURLs, id: \.self) { url in
+                        Button(url.lastPathComponent) {
+                            viewModel.requestOpenProject(from: url)
+                        }
+                    }
+                    Divider()
+                    Button("Clear Recent", role: .destructive) {
+                        viewModel.clearRecentProjects()
+                    }
+                }
+            }
+            
+            Divider()
+            
+            Button {
+                viewModel.saveProject()
+            } label: {
+                Label("Save Project", systemImage: "square.and.arrow.down")
+            }
+            .disabled(viewModel.targetCGImage == nil || viewModel.isExporting || viewModel.isLoadingProject)
+            
+            Button {
+                viewModel.saveProjectAsPrompt()
+            } label: {
+                Label("Save Project As...", systemImage: "square.and.arrow.down.on.square")
+            }
+            .disabled(viewModel.targetCGImage == nil || viewModel.isExporting || viewModel.isLoadingProject)
+            
+            Divider()
+            
+            Button {
+                viewModel.isSettingsPresented = true
+            } label: {
+                Label("Cache Settings...", systemImage: "gearshape")
+            }
+            
+            Button {
+                viewModel.isAboutPresented = true
+            } label: {
+                Label("About MosaicLab", systemImage: "info.circle")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+    }
+    
+    @ViewBuilder
+    private var compactNavigationBody: some View {
+        NavigationStack {
+            MosaicCanvasView()
+                .navigationTitle(viewModel.currentProjectURL?.lastPathComponent ?? "MosaicLab")
+                .navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .top) {
+                    HStack(spacing: 8) {
+                        statusPill
+                        if viewModel.targetCGImage != nil && viewModel.candidateItems.isEmpty {
+                            Button("Add Photos") {
+                                viewModel.isControlsSheetPresented = true
+                            }
+                            .font(.caption)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.mini)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button {
+                            viewModel.isControlsSheetPresented = true
+                        } label: {
+                            Label("Controls", systemImage: "slider.horizontal.3")
+                        }
+                        .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+                    }
+                    
+                    ToolbarItemGroup(placement: .navigationBarTrailing) {
+                        Button {
+                            viewModel.toggleMatching()
+                        } label: {
+                            Image(systemName: viewModel.isRunning ? (viewModel.isPaused ? "play.fill" : "pause.fill") : "play.fill")
+                        }
+                        .disabled((!viewModel.canStart && !viewModel.isRunning) || viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
+                        
+                        if viewModel.isRunning {
+                            Button {
+                                viewModel.stopMatching()
+                            } label: {
+                                Image(systemName: "stop.fill")
+                            }
+                            .disabled(viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
+                        }
+                        
+                        Button {
+                            viewModel.isExportSheetPresented = true
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject)
+                        
+                        projectActionsMenu
+                    }
+                }
+        }
+        .sheet(isPresented: $viewModel.isControlsSheetPresented) {
+            NavigationStack {
+                SidebarView()
+                    .navigationTitle("Mosaic Controls")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") {
+                                viewModel.isControlsSheetPresented = false
+                            }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+            .alert("Clear Matched Tiles?", isPresented: Binding(
+                get: { viewModel.showingLayoutChangeWarning && viewModel.isControlsSheetPresented },
+                set: { newValue in
+                    if !newValue { viewModel.showingLayoutChangeWarning = false }
+                }
+            )) {
+                Button("Save As New Project...") {
+                    viewModel.saveAsBeforeLayoutChange()
+                }
+                Button("Discard Matches & Change", role: .destructive) {
+                    viewModel.confirmLayoutChange()
+                }
+                Button("Cancel", role: .cancel) {
+                    viewModel.cancelLayoutChange()
+                }
+            } message: {
+                let matches = viewModel.matchedTilesCount
+                let diskMsg = viewModel.currentProjectURL != nil ? "\n\nYour saved project file on disk (“\(viewModel.currentProjectURL!.lastPathComponent)”) will remain untouched unless you choose to overwrite it." : ""
+                Text("Modifying \(viewModel.pendingLayoutDescription) will regenerate all tile shapes and discard \(matches) matched photos.\(diskMsg)")
+            }
+        }
+        .sheet(item: $viewModel.selectedTile) { tile in
+            TileDetailPopover(tile: tile) {
+                viewModel.selectedTile = nil
+            }
+            .environmentObject(viewModel)
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
+    }
+    
+    @ViewBuilder
+    private var regularNavigationBody: some View {
+        NavigationSplitView {
+            SidebarView()
+                .navigationTitle("MosaicLab")
+                .navigationBarTitleDisplayMode(.inline)
+        } detail: {
+            MosaicCanvasView()
+                .navigationTitle(viewModel.currentProjectURL?.lastPathComponent ?? "MosaicLab")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        projectActionsMenu
+                    }
+                    
+                    ToolbarItem(placement: .principal) {
+                        statusPill
+                    }
+                    
+                    ToolbarItemGroup(placement: .navigationBarTrailing) {
+                        Button {
+                            viewModel.isExportSheetPresented = true
+                        } label: {
+                            Label("Export...", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject)
+                        
+                        Button {
+                            viewModel.toggleMatching()
+                        } label: {
+                            Label(
+                                viewModel.isRunning ? (viewModel.isPaused ? "Resume" : "Pause") : "Start",
+                                systemImage: viewModel.isRunning ? (viewModel.isPaused ? "play.fill" : "pause.fill") : "play.fill"
+                            )
+                        }
+                        .disabled((!viewModel.canStart && !viewModel.isRunning) || viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
+                        
+                        if viewModel.isRunning {
+                            Button {
+                                viewModel.stopMatching()
+                            } label: {
+                                Label(viewModel.isStopping ? "Stopping..." : "Stop", systemImage: "stop.fill")
+                            }
+                            .disabled(viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
+                        }
+                    }
+                }
+        }
+        .popover(item: $viewModel.selectedTile) { tile in
+            TileDetailPopover(tile: tile) {
+                viewModel.selectedTile = nil
+            }
+            .environmentObject(viewModel)
+        }
+    }
+    #endif
 }
 
 // Extension to allow MosaicTile in .popover(item:)

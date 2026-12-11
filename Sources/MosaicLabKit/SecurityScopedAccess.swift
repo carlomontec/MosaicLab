@@ -76,8 +76,15 @@ public final class SecurityScopedAccessManager: @unchecked Sendable {
             relativeTo: nil
         )
         #else
-        return try? url.bookmarkData(
+        if let data = try? url.bookmarkData(
             options: .minimalBookmark,
+            includingResourceValuesForKeys: nil,
+            relativeTo: nil
+        ) {
+            return data
+        }
+        return try? url.bookmarkData(
+            options: [],
             includingResourceValuesForKeys: nil,
             relativeTo: nil
         )

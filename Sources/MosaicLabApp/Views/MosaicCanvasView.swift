@@ -3,6 +3,7 @@ import SwiftUI
 import AppKit
 #else
 import UIKit
+import PhotosUI
 #endif
 import CoreGraphics
 import ImageIO
@@ -10,6 +11,11 @@ import MosaicLabKit
 
 public struct MosaicCanvasView: View {
     @EnvironmentObject private var viewModel: MosaicViewModel
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var emptyCanvasPhotoItem: PhotosPickerItem?
+    @State private var isCanvasTargetFileImporterPresented = false
+    #endif
     
     public init() {}
     
@@ -41,6 +47,11 @@ public struct MosaicCanvasView: View {
                         },
                         onMagnify: { factor in
                             viewModel.zoomScale = max(0.25, min(4.0, viewModel.zoomScale * (1.0 + factor)))
+                        },
+                        onZoomToFit: {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                viewModel.zoomToFit()
+                            }
                         }
                     )
                     // Click vs. drag is told apart inside the platform view: a click opens the
@@ -50,170 +61,76 @@ public struct MosaicCanvasView: View {
                     .padding(20)
                     .shadow(color: .black.opacity(0.2), radius: 8, x: 0, y: 3)
                     
-                    // Floating Controls Bar (Zoom + Blend)
+                    // Floating Controls Bar (Zoom + Blend + Color Transfer)
                     VStack {
                         Spacer()
-                        HStack(spacing: 14) {
-                            // Zoom Section
-                            HStack(spacing: 6) {
-                                Button(action: {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
-                                        viewModel.zoomScale = max(0.25, viewModel.zoomScale - 0.25)
-                                    }
-                                }) {
-                                    Image(systemName: "minus.magnifyingglass")
-                                        .font(.subheadline)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Zoom Out")
+                        #if os(macOS)
+                        regularSingleRowHUD
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 2)
+                            .padding(.bottom, 16)
+                        #else
+                        if horizontalSizeClass == .compact {
+                            compactTwoRowHUD
+                        } else {
+                            ViewThatFits(in: .horizontal) {
+                                regularSingleRowHUD
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                                    .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 2)
+                                    .padding(.bottom, 16)
                                 
-                                Slider(value: $viewModel.zoomScale, in: 0.25...4.0)
-                                    .frame(width: 90)
-                                
-                                Button(action: {
-                                    withAnimation(.easeInOut(duration: 0.15)) {
-                                        viewModel.zoomScale = min(4.0, viewModel.zoomScale + 0.25)
-                                    }
-                                }) {
-                                    Image(systemName: "plus.magnifyingglass")
-                                        .font(.subheadline)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Zoom In")
-                                
-                                Text("\(Int(viewModel.zoomScale * 100))%")
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundColor(.secondary)
-                                    .frame(width: 36, alignment: .trailing)
-                                
-                                Button("Fit") {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        viewModel.zoomScale = 1.0
-                                        viewModel.panOffset = .zero
-                                        viewModel.dragBaseOffset = .zero
-                                    }
-                                }
-                                .controlSize(.small)
-                                .buttonStyle(.bordered)
-                                .help("Reset Zoom & Centering")
+                                compactTwoRowHUD
                             }
-                            
-                            Divider()
-                                .frame(height: 16)
-                            
-                            // Blend Slider Section
-                            HStack(spacing: 6) {
-                                Image(systemName: "circle.lefthalf.filled")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Text("Blend:")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Slider(value: $viewModel.blendOpacity, in: 0.0...1.0)
-                                    .frame(width: 70)
-                                Text("\(Int(viewModel.blendOpacity * 100))%")
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundColor(.secondary)
-                                    .frame(width: 30, alignment: .trailing)
-                            }
-                            
-                            Divider()
-                                .frame(height: 16)
-                            
-                            // Color Transfer Slider Section
-                            HStack(spacing: 6) {
-                                Image(systemName: "paintpalette")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Text("Transfer:")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                                Slider(value: $viewModel.colorTransferStrength, in: 0.0...1.0)
-                                    .frame(width: 70)
-                                Text("\(Int(viewModel.colorTransferStrength * 100))%")
-                                    .font(.caption)
-                                    .monospacedDigit()
-                                    .foregroundColor(.secondary)
-                                    .frame(width: 30, alignment: .trailing)
-                                
-                                if viewModel.colorTransferStrength > 0.0 {
-                                    Button(action: {
-                                        viewModel.colorTransferStrength = 0.0
-                                    }) {
-                                        Image(systemName: "arrow.counterclockwise")
-                                            .font(.caption2)
-                                            .foregroundColor(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help("Reset color transfer to 0%")
-                                }
-                                
-                                Button(action: {
-                                    viewModel.showingColorTransferInfo.toggle()
-                                }) {
-                                    Image(systemName: "info.circle")
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Learn about Reinhard Perceptual Color Transfer & Academic Citations")
-                                .popover(isPresented: $viewModel.showingColorTransferInfo, arrowEdge: .top) {
-                                    ColorTransferInfoView {
-                                        viewModel.showingColorTransferInfo = false
-                                    }
-                                }
-                            }
-                            .help("Reinhard Perceptual Color Transfer: statistically harmonizes photo colors with the target image")
-                            
-                            Divider()
-                                .frame(height: 16)
-                            
-                            // Tile outline visibility (canvas only; export decides separately)
-                            Button(action: {
-                                viewModel.showTileOutlines.toggle()
-                            }) {
-                                Image(systemName: viewModel.showTileOutlines ? "square.grid.3x3.fill" : "square.grid.3x3")
-                                    .font(.caption)
-                                    .foregroundColor(viewModel.showTileOutlines && viewModel.strokeWidth > 0 ? .accentColor : .secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(viewModel.strokeWidth <= 0)
-                            .keyboardShortcut("l", modifiers: [.command, .shift])
-                            .help(viewModel.strokeWidth <= 0
-                                  ? "Tile outlines are off (set a width under Tile Outlines in the sidebar)"
-                                  : (viewModel.showTileOutlines ? "Hide tile outlines on the canvas (⇧⌘L)" : "Show tile outlines on the canvas (⇧⌘L)"))
-                            
-                            // Refresh Preview Button
-                            Button(action: {
-                                viewModel.refreshPreview()
-                            }) {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.caption)
-                                    .foregroundColor(viewModel.isRunning ? .secondary.opacity(0.3) : .secondary)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(viewModel.isRunning)
-                            .help(viewModel.isRunning ? "Matching in progress..." : "Refresh Preview (re-cache thumbnails)")
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 2)
-                        .padding(.bottom, 16)
+                        #endif
                     }
                 } else {
-                    VStack(spacing: 12) {
+                    VStack(spacing: 14) {
                         Image(systemName: "photo.on.rectangle.angled")
                             .font(.system(size: 48))
                             .foregroundColor(.secondary.opacity(0.5))
                         Text("No Mosaic Loaded")
                             .font(.title3)
                             .foregroundColor(.secondary)
-                        Text("Drag a picture or a .macosaix project here to start.")
+                        #if os(macOS)
+                        Text("Drag a picture or a .mosaiclab project here to start.")
                             .font(.callout)
                             .foregroundColor(.secondary.opacity(0.8))
+                        #else
+                        Text("Pick a target photo or open a .mosaiclab project to start.")
+                            .font(.callout)
+                            .foregroundColor(.secondary.opacity(0.8))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                        
+                        VStack(spacing: 10) {
+                            PhotosPicker(selection: $emptyCanvasPhotoItem, matching: .images) {
+                                Label("Pick Target Photo", systemImage: "photo.badge.plus")
+                            }
+                            .buttonStyle(.borderedProminent)
+                            
+                            HStack(spacing: 10) {
+                                Button {
+                                    isCanvasTargetFileImporterPresented = true
+                                } label: {
+                                    Label("Choose from Files...", systemImage: "folder")
+                                }
+                                .buttonStyle(.bordered)
+                                
+                                Button {
+                                    viewModel.requestOpenProjectPrompt()
+                                } label: {
+                                    Label("Open Project...", systemImage: "doc")
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(.top, 4)
+                        #endif
                     }
                 }
                 
@@ -227,7 +144,7 @@ public struct MosaicCanvasView: View {
                                 Image(systemName: "arrow.down.doc.fill")
                                     .font(.system(size: 40))
                                     .foregroundColor(.accentColor)
-                                Text("Drop Project (.macosaix) or Target Image")
+                                Text("Drop Project (.mosaiclab) or Target Image")
                                     .font(.headline)
                                     .foregroundColor(.accentColor)
                             }
@@ -251,8 +168,298 @@ public struct MosaicCanvasView: View {
                 }
                 return true
             }
+            #if !os(macOS)
+            .onChange(of: emptyCanvasPhotoItem) { newItem in
+                guard let item = newItem else { return }
+                emptyCanvasPhotoItem = nil
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+                        await MainActor.run {
+                            viewModel.proposeLayoutChange(description: "New Target Photo") {
+                                viewModel.setTargetImage(data: data, suggestedFilename: "target.\(ext)")
+                            }
+                        }
+                    }
+                }
+            }
+            .fileImporter(
+                isPresented: $isCanvasTargetFileImporterPresented,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    viewModel.proposeLayoutChange(description: "New Target Image (\(url.lastPathComponent))") {
+                        viewModel.importTargetImageFromFiles(url)
+                    }
+                }
+            }
+            #endif
         }
     }
+    
+    @ViewBuilder
+    private var regularSingleRowHUD: some View {
+        HStack(spacing: 14) {
+            // Zoom Section
+            HStack(spacing: 6) {
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewModel.zoomScale = max(0.25, viewModel.zoomScale - 0.25)
+                    }
+                }) {
+                    Image(systemName: "minus.magnifyingglass")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+                .help("Zoom Out")
+                
+                Slider(value: $viewModel.zoomScale, in: 0.25...4.0)
+                    .frame(width: 90)
+                
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewModel.zoomScale = min(4.0, viewModel.zoomScale + 0.25)
+                    }
+                }) {
+                    Image(systemName: "plus.magnifyingglass")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+                .help("Zoom In")
+                
+                Text("\(Int(viewModel.zoomScale * 100))%")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+                    .frame(width: 36, alignment: .trailing)
+                
+                Button("Fit") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        viewModel.zoomToFit()
+                    }
+                }
+                .controlSize(.small)
+                .buttonStyle(.bordered)
+                .help("Reset Zoom & Centering")
+            }
+            
+            Divider()
+                .frame(height: 16)
+            
+            // Blend Slider Section
+            HStack(spacing: 6) {
+                Image(systemName: "circle.lefthalf.filled")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text("Blend:")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Slider(value: $viewModel.blendOpacity, in: 0.0...1.0)
+                    .frame(width: 70)
+                Text("\(Int(viewModel.blendOpacity * 100))%")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+                    .frame(width: 30, alignment: .trailing)
+            }
+            
+            Divider()
+                .frame(height: 16)
+            
+            // Color Transfer Slider Section
+            HStack(spacing: 6) {
+                Image(systemName: "paintpalette")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text("Transfer:")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Slider(value: $viewModel.colorTransferStrength, in: 0.0...1.0)
+                    .frame(width: 70)
+                Text("\(Int(viewModel.colorTransferStrength * 100))%")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+                    .frame(width: 30, alignment: .trailing)
+                
+                if viewModel.colorTransferStrength > 0.0 {
+                    Button(action: {
+                        viewModel.colorTransferStrength = 0.0
+                    }) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Reset color transfer to 0%")
+                }
+                
+                Button(action: {
+                    viewModel.showingColorTransferInfo.toggle()
+                }) {
+                    Image(systemName: "info.circle")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Learn about Reinhard Perceptual Color Transfer & Academic Citations")
+                .popover(isPresented: $viewModel.showingColorTransferInfo, arrowEdge: .top) {
+                    ColorTransferInfoView {
+                        viewModel.showingColorTransferInfo = false
+                    }
+                }
+            }
+            .help("Reinhard Perceptual Color Transfer: statistically harmonizes photo colors with the target image")
+            
+            Divider()
+                .frame(height: 16)
+            
+            // Tile outline visibility (canvas only; export decides separately)
+            Button(action: {
+                viewModel.showTileOutlines.toggle()
+            }) {
+                Image(systemName: viewModel.showTileOutlines ? "square.grid.3x3.fill" : "square.grid.3x3")
+                    .font(.caption)
+                    .foregroundColor(viewModel.showTileOutlines && viewModel.strokeWidth > 0 ? .accentColor : .secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.strokeWidth <= 0)
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+            .help(viewModel.strokeWidth <= 0
+                  ? "Tile outlines are off (set a width under Tile Outlines in the sidebar)"
+                  : (viewModel.showTileOutlines ? "Hide tile outlines on the canvas (⇧⌘L)" : "Show tile outlines on the canvas (⇧⌘L)"))
+            
+            // Refresh Preview Button
+            Button(action: {
+                viewModel.refreshPreview()
+            }) {
+                Image(systemName: "arrow.clockwise")
+                    .font(.caption)
+                    .foregroundColor(viewModel.isRunning ? .secondary.opacity(0.3) : .secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(viewModel.isRunning)
+            .help(viewModel.isRunning ? "Matching in progress..." : "Refresh Preview (re-cache thumbnails)")
+        }
+    }
+    
+    #if !os(macOS)
+    @ViewBuilder
+    private var compactTwoRowHUD: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewModel.zoomScale = max(0.25, viewModel.zoomScale - 0.25)
+                    }
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+                
+                Text("\(Int(viewModel.zoomScale * 100))%")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundColor(.secondary)
+                    .frame(minWidth: 36)
+                
+                Button("Fit") {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        viewModel.zoomToFit()
+                    }
+                }
+                .controlSize(.mini)
+                .buttonStyle(.bordered)
+                
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewModel.zoomScale = min(4.0, viewModel.zoomScale + 0.25)
+                    }
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.plain)
+                
+                Spacer()
+                
+                Button {
+                    viewModel.showTileOutlines.toggle()
+                } label: {
+                    Image(systemName: viewModel.showTileOutlines ? "square.grid.3x3.fill" : "square.grid.3x3")
+                        .font(.subheadline)
+                        .foregroundColor(viewModel.showTileOutlines && viewModel.strokeWidth > 0 ? .accentColor : .secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.strokeWidth <= 0)
+                
+                Button {
+                    viewModel.refreshPreview()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline)
+                        .foregroundColor(viewModel.isRunning ? .secondary.opacity(0.3) : .secondary)
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isRunning)
+                
+                Button {
+                    viewModel.showingColorTransferInfo.toggle()
+                } label: {
+                    Image(systemName: "info.circle")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .sheet(isPresented: $viewModel.showingColorTransferInfo) {
+                    ColorTransferInfoView {
+                        viewModel.showingColorTransferInfo = false
+                    }
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                }
+            }
+            
+            HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    Image(systemName: "circle.lefthalf.filled")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Slider(value: $viewModel.blendOpacity, in: 0.0...1.0)
+                    Text("\(Int(viewModel.blendOpacity * 100))%")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundColor(.secondary)
+                        .frame(width: 30, alignment: .trailing)
+                }
+                
+                Divider()
+                    .frame(height: 16)
+                
+                HStack(spacing: 4) {
+                    Image(systemName: "paintpalette")
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                    Slider(value: $viewModel.colorTransferStrength, in: 0.0...1.0)
+                    Text("\(Int(viewModel.colorTransferStrength * 100))%")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundColor(.secondary)
+                        .frame(width: 30, alignment: .trailing)
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 2)
+        .frame(maxWidth: 420)
+        .padding(.horizontal, 12)
+        .padding(.bottom, 12)
+    }
+    #endif
 }
 
 /// Draws the mosaic into a top-left-origin view context (flipped NSView or UIView), aspect-fit.
@@ -330,6 +537,7 @@ private struct MosaicRepresentable: NSViewRepresentable {
     let onTileTapped: (MosaicTile) -> Void
     let onPan: (CGSize) -> Void
     let onMagnify: (CGFloat) -> Void
+    let onZoomToFit: () -> Void
     
     func makeNSView(context: Context) -> NSMosaicView {
         let view = NSMosaicView()
@@ -477,12 +685,14 @@ private struct MosaicRepresentable: UIViewRepresentable {
     let onTileTapped: (MosaicTile) -> Void
     let onPan: (CGSize) -> Void
     let onMagnify: (CGFloat) -> Void
+    let onZoomToFit: () -> Void
     
     func makeUIView(context: Context) -> UIMosaicView {
         let view = UIMosaicView()
         view.onTileTapped = onTileTapped
         view.onPan = onPan
         view.onMagnify = onMagnify
+        view.onZoomToFit = onZoomToFit
         return view
     }
     
@@ -498,11 +708,12 @@ private struct MosaicRepresentable: UIViewRepresentable {
         uiView.onTileTapped = onTileTapped
         uiView.onPan = onPan
         uiView.onMagnify = onMagnify
+        uiView.onZoomToFit = onZoomToFit
         uiView.setNeedsDisplay()
     }
 }
 
-private final class UIMosaicView: UIView {
+private final class UIMosaicView: UIView, UIGestureRecognizerDelegate {
     var canvasVersion: Int = 0
     var engine: MosaicEngine?
     var targetImage: CGImage?
@@ -514,6 +725,7 @@ private final class UIMosaicView: UIView {
     var onTileTapped: ((MosaicTile) -> Void)?
     var onPan: ((CGSize) -> Void)?
     var onMagnify: ((CGFloat) -> Void)?
+    var onZoomToFit: (() -> Void)?
     
     /// Shared, off-main-thread canvas renderer; `draw` only blits its latest image.
     private lazy var compositor = MosaicCanvasCompositor { [weak self] in
@@ -523,23 +735,57 @@ private final class UIMosaicView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
+        
+        let doubleTapGesture = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTapGesture.numberOfTapsRequired = 2
+        addGestureRecognizer(doubleTapGesture)
+        
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tapGesture.require(toFail: doubleTapGesture)
         addGestureRecognizer(tapGesture)
-        // One-finger drag pans; a tap (no movement) still opens the tile.
+        
+        // One- or two-finger drag pans simultaneously with pinch-to-zoom.
         let panGesture = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
-        panGesture.maximumNumberOfTouches = 1
+        panGesture.minimumNumberOfTouches = 1
+        panGesture.maximumNumberOfTouches = 2
+        panGesture.delegate = self
         addGestureRecognizer(panGesture)
+        
+        let pinchGesture = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        pinchGesture.delegate = self
+        addGestureRecognizer(pinchGesture)
     }
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
     
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        let isPanOrPinchA = gestureRecognizer is UIPinchGestureRecognizer || gestureRecognizer is UIPanGestureRecognizer
+        let isPanOrPinchB = otherGestureRecognizer is UIPinchGestureRecognizer || otherGestureRecognizer is UIPanGestureRecognizer
+        return isPanOrPinchA && isPanOrPinchB
+    }
+    
+    @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        let factor = gesture.scale - 1.0
+        gesture.scale = 1.0
+        onMagnify?(factor)
+    }
+    
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        onZoomToFit?()
+    }
+    
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
         // Report incremental movement in window coordinates (unaffected by the canvas zoom).
-        let t = gesture.translation(in: window)
+        let coordView = window ?? superview
+        let t = gesture.translation(in: coordView)
         onPan?(CGSize(width: t.x, height: t.y))
-        gesture.setTranslation(.zero, in: window)
+        gesture.setTranslation(.zero, in: coordView)
     }
     
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {

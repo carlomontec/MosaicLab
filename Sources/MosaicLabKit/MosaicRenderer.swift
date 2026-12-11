@@ -18,16 +18,21 @@ public final class MosaicRenderer {
         isCancelled: (() -> Bool)? = nil,
         progress: ((Double) -> Void)? = nil
     ) throws {
-        let scale = CGFloat(outputWidth) / mosaicSize.width
+        #if os(iOS)
+        let effectiveOutputWidth = min(outputWidth, MemoryChecker.maxSafeExportWidth(for: mosaicSize))
+        #else
+        let effectiveOutputWidth = outputWidth
+        #endif
+        let scale = CGFloat(effectiveOutputWidth) / mosaicSize.width
         let outputHeight = max(1, Int(mosaicSize.height * scale))
         
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let bytesPerRow = outputWidth * 4
+        let bytesPerRow = effectiveOutputWidth * 4
         let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
         
         guard let context = CGContext(
             data: nil,
-            width: outputWidth,
+            width: effectiveOutputWidth,
             height: outputHeight,
             bitsPerComponent: 8,
             bytesPerRow: bytesPerRow,
@@ -42,7 +47,7 @@ public final class MosaicRenderer {
         
         // Clear to transparent/black
         context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1.0))
-        context.fill(CGRect(x: 0, y: 0, width: outputWidth, height: outputHeight))
+        context.fill(CGRect(x: 0, y: 0, width: effectiveOutputWidth, height: outputHeight))
         
         // Transform context from mosaic coordinate space to output pixel space, with (0,0) at top-left
         context.saveGState()
@@ -70,7 +75,8 @@ public final class MosaicRenderer {
                     if imageURL.scheme == "applephotos" {
                         if let comps = URLComponents(url: imageURL, resolvingAgainstBaseURL: false),
                            let idItem = comps.queryItems?.first(where: { $0.name == "id" })?.value {
-                            img = ApplePhotosSource.shared.cachedDisplayThumbnail(byIdentifier: idItem, maxPixelSize: targetPixelDim)
+                            img = ApplePhotosSource.shared.loadExportImage(byIdentifier: idItem, targetPixelSize: targetPixelDim)
+                                ?? ApplePhotosSource.shared.cachedDisplayThumbnail(byIdentifier: idItem, maxPixelSize: targetPixelDim)
                         }
                     } else {
                         let opts: [CFString: Any] = [

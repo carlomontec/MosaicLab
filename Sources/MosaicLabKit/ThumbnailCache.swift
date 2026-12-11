@@ -25,11 +25,20 @@ public final class MosaicThumbnailCache: @unchecked Sendable {
     private func bumpGeneration() { generationLock.withLock { $0 += 1 } }
     
     public init() {
+        #if os(iOS)
+        let physGB = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
+        cache.countLimit = physGB >= 6 ? 2500 : 1200
+        cache.totalCostLimit = (physGB >= 6 ? 128 : 80) * 1024 * 1024
+        transferredCache.countLimit = physGB >= 6 ? 1500 : 800
+        transferredCache.totalCostLimit = (physGB >= 6 ? 64 : 32) * 1024 * 1024
+        sourceStatsCache.countLimit = 4000
+        #else
         cache.countLimit = 10000
         cache.totalCostLimit = 512 * 1024 * 1024 // 512 MB max RAM (safe for 16 GB M3)
         transferredCache.countLimit = 8000
         transferredCache.totalCostLimit = 256 * 1024 * 1024 // 256 MB max RAM
         sourceStatsCache.countLimit = 10000
+        #endif
         
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
         self.diskCacheURL = caches.appendingPathComponent("com.carlomontec.mosaiclab/thumbnails", isDirectory: true)

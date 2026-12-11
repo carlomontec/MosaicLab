@@ -204,9 +204,11 @@ public final class MosaicEngine: @unchecked Sendable {
         let tileArray = geometries.map { MosaicTile(geometry: $0) }
         
         DispatchQueue.concurrentPerform(iterations: totalCount) { idx in
-            let tile = tileArray[idx]
-            tile.rasterizeMask(withResolution: 16)
-            tile.extractTargetThumbnail(from: normalizedImage, mosaicSize: mSize)
+            autoreleasepool {
+                let tile = tileArray[idx]
+                tile.rasterizeMask(withResolution: 16)
+                tile.extractTargetThumbnail(from: normalizedImage, mosaicSize: mSize)
+            }
         }
         
         self.tiles = tileArray
@@ -398,7 +400,18 @@ public final class MosaicEngine: @unchecked Sendable {
     public func registerCandidate(_ candidate: SourceImageCandidate) {
         candidateStoreLock.lock()
         defer { candidateStoreLock.unlock() }
+        #if os(iOS)
+        if candidateStore.count >= 15_000 && candidateStore[candidate.identifier] == nil {
+            return
+        }
+        #endif
         candidateStore[candidate.identifier] = candidate
+    }
+    
+    public func clearCandidateStore() {
+        candidateStoreLock.lock()
+        candidateStore.removeAll()
+        candidateStoreLock.unlock()
     }
     
     private func getCachedCandidates() -> [SourceImageCandidate] {
@@ -446,7 +459,16 @@ public final class MosaicEngine: @unchecked Sendable {
         
         // 2. Nothing usable yet: decode the photos that were never loaded, then try those.
         if winner == nil {
-            let missingURLs = candidateURLs.filter { !isCandidateCached(path: $0.path) }
+            func identifierForURL(_ url: URL) -> String {
+                if url.scheme == "applephotos",
+                   let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                   let id = comps.queryItems?.first(where: { $0.name == "id" })?.value {
+                    return id
+                }
+                return url.path
+            }
+            let variant = self.candidateCacheVariant
+            let missingURLs = candidateURLs.filter { !isCandidateCached(path: identifierForURL($0)) }
             if !missingURLs.isEmpty {
                 let loader = ImageLoader()
                 let concurrency = max(16, ProcessInfo.processInfo.activeProcessorCount * 4)
@@ -458,8 +480,18 @@ public final class MosaicEngine: @unchecked Sendable {
                             loaded.append(cand)
                         }
                         group.addTask {
-                            guard let thumbData = loader.loadThumbnail(from: url, targetSize: 16, tileAspect: aspect) else { return nil }
-                            return SourceImageCandidate(identifier: url.path, url: url, thumbnailPixels: thumbData)
+                            if url.scheme == "applephotos" {
+                                let id = identifierForURL(url)
+                                if let cached = SourceCandidateCache.shared.get(identifier: id, modTime: 0, fileSize: 0, variant: variant) {
+                                    return cached
+                                }
+                                let item = MosaicCandidateItem(id: id, displayName: id, sourceProviderID: "apple-photos", originalURL: nil)
+                                guard let thumbData = try? await ApplePhotosSource.shared.loadCandidateThumbnail(for: item, tileAspect: aspect) else { return nil }
+                                return SourceImageCandidate(identifier: id, url: url, thumbnailPixels: thumbData)
+                            } else {
+                                guard let thumbData = loader.loadThumbnail(from: url, targetSize: 16, tileAspect: aspect) else { return nil }
+                                return SourceImageCandidate(identifier: url.path, url: url, thumbnailPixels: thumbData)
+                            }
                         }
                         submitted += 1
                     }

@@ -25,7 +25,11 @@ public final class SourceCandidateCache: @unchecked Sendable {
         return lock
     }()
     
+    #if os(iOS)
+    public var maxRAMEntries: Int = 15_000
+    #else
     public var maxRAMEntries: Int = 50_000
+    #endif
     private var memoryCache: [String: MemoryEntry] = [:]
     
     // MARK: - L2 Disk Cache (SQLite)
@@ -35,11 +39,19 @@ public final class SourceCandidateCache: @unchecked Sendable {
     private var insertStmt: OpaquePointer?
     private let dbURL: URL
     
-    // User configurable max disk size (default 2 GB)
+    public static var defaultMaxDiskBytes: Int64 {
+        #if os(iOS)
+        return 500 * 1024 * 1024
+        #else
+        return 2 * 1024 * 1024 * 1024
+        #endif
+    }
+    
+    // User configurable max disk size
     public var maxDiskBytes: Int64 {
         get {
             let val = UserDefaults.standard.integer(forKey: "mosaiclab_max_disk_cache_bytes")
-            return val > 0 ? Int64(val) : 2 * 1024 * 1024 * 1024
+            return val > 0 ? Int64(val) : Self.defaultMaxDiskBytes
         }
         set {
             UserDefaults.standard.set(newValue, forKey: "mosaiclab_max_disk_cache_bytes")

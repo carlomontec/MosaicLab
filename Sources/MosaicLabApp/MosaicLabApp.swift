@@ -96,12 +96,52 @@ final class MosaicLabAppDelegate: NSObject, NSApplicationDelegate, UNUserNotific
         }
     }
 }
+#else
+import UIKit
+import UserNotifications
+import MosaicLabKit
+
+@MainActor
+final class MosaicLabIOSAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    weak var viewModel: MosaicViewModel?
+    private var memoryWarningObserver: NSObjectProtocol?
+    
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        memoryWarningObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MosaicThumbnailCache.shared.clear()
+            ApplePhotosSource.shared.clearCache()
+            SourceCandidateCache.shared.clearRAM()
+            Task { @MainActor [weak self] in
+                self?.viewModel?.handleMemoryWarning()
+            }
+        }
+        return true
+    }
+    
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .sound])
+    }
+}
 #endif
 
 @main
 struct MosaicLabApp: App {
     #if os(macOS)
     @NSApplicationDelegateAdaptor(MosaicLabAppDelegate.self) private var appDelegate
+    #else
+    @UIApplicationDelegateAdaptor(MosaicLabIOSAppDelegate.self) private var appDelegate
     #endif
     @StateObject private var viewModel = MosaicViewModel()
     
@@ -246,9 +286,18 @@ struct MosaicLabApp: App {
         WindowGroup {
             MainWindowView()
                 .environmentObject(viewModel)
-                .navigationTitle(viewModel.currentProjectURL?.lastPathComponent ?? "MosaicLab")
+                .onAppear {
+                    appDelegate.viewModel = viewModel
+                }
                 .onOpenURL { url in
-                    viewModel.openProject(from: url)
+                    let ext = url.pathExtension.lowercased()
+                    if ext == "mosaiclab" || ext == "macosaix" || ext == "json" {
+                        viewModel.requestOpenProject(from: url)
+                    } else {
+                        viewModel.proposeLayoutChange(description: "Open Image (\(url.lastPathComponent))") {
+                            viewModel.importTargetImageFromFiles(url)
+                        }
+                    }
                 }
         }
         #endif

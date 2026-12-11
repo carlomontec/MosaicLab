@@ -203,14 +203,16 @@ public final class MosaicCanvasCompositor: @unchecked Sendable {
         thumbs.withUnsafeMutableBufferPointer { buffer in
             let out = buffer
             DispatchQueue.concurrentPerform(iterations: tiles.count) { i in
-                guard let url = assignments[i].url, !failed.contains(url) else { return }
-                let stats = transferStrength > 0.001 ? tiles[i].targetColorStatistics : nil
-                out[i] = thumbnailCache.thumbnail(
-                    for: url,
-                    targetStats: stats,
-                    colorTransferStrength: transferStrength,
-                    isMonochrome: isMono
-                )
+                autoreleasepool {
+                    guard let url = assignments[i].url, !failed.contains(url) else { return }
+                    let stats = transferStrength > 0.001 ? tiles[i].targetColorStatistics : nil
+                    out[i] = thumbnailCache.thumbnail(
+                        for: url,
+                        targetStats: stats,
+                        colorTransferStrength: transferStrength,
+                        isMonochrome: isMono
+                    )
+                }
             }
         }
 

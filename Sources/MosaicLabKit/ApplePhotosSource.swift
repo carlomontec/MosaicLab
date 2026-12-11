@@ -1,6 +1,11 @@
 import Foundation
 import CoreGraphics
 import Photos
+import os
+#if os(iOS)
+import UIKit
+import PhotosUI
+#endif
 
 public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
     public static let shared = ApplePhotosSource()
@@ -15,8 +20,18 @@ public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
     private let displayThumbCache = NSCache<NSString, CGImage>()
     
     public init() {
+        #if os(iOS)
+        let physGB = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
+        displayThumbCache.countLimit = physGB >= 6 ? 1500 : 800
+        displayThumbCache.totalCostLimit = (physGB >= 6 ? 48 : 32) * 1024 * 1024
+        #else
         displayThumbCache.countLimit = 5000
         displayThumbCache.totalCostLimit = 150 * 1024 * 1024 // 150 MB
+        #endif
+    }
+    
+    public func clearCache() {
+        displayThumbCache.removeAllObjects()
     }
     
     // MARK: - Authorization
@@ -162,6 +177,7 @@ public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
             options.resizeMode = .fast
             options.isSynchronous = false
             
+            let resumed = OSAllocatedUnfairLock(initialState: false)
             // Ask for the whole photo (aspect fit) and crop it ourselves, exactly like local files,
             // so both sources match against the region the renderer will actually show.
             PHImageManager.default().requestImage(
@@ -170,6 +186,17 @@ public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
                 contentMode: .aspectFit,
                 options: options
             ) { image, info in
+                let shouldResume = resumed.withLock { state -> Bool in
+                    if state { return false }
+                    state = true
+                    return true
+                }
+                guard shouldResume else { return }
+                
+                if (info?[PHImageCancelledKey] as? Bool) == true {
+                    continuation.resume(returning: nil)
+                    return
+                }
                 guard let cgImg = image?.cgImageBridge else {
                     continuation.resume(returning: nil)
                     return
@@ -201,13 +228,25 @@ public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
             options.resizeMode = .fast
             options.isSynchronous = false
             
+            let resumed = OSAllocatedUnfairLock(initialState: false)
             let targetSize = CGSize(width: maxPixelSize, height: maxPixelSize)
             PHImageManager.default().requestImage(
                 for: asset,
                 targetSize: targetSize,
                 contentMode: .aspectFill,
                 options: options
-            ) { [weak self] image, _ in
+            ) { [weak self] image, info in
+                let shouldResume = resumed.withLock { state -> Bool in
+                    if state { return false }
+                    state = true
+                    return true
+                }
+                guard shouldResume else { return }
+                
+                if (info?[PHImageCancelledKey] as? Bool) == true {
+                    continuation.resume(returning: nil)
+                    return
+                }
                 guard let cgImg = image?.cgImageBridge else {
                     continuation.resume(returning: nil)
                     return
@@ -268,12 +307,27 @@ public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
             options.deliveryMode = .highQualityFormat
             options.isSynchronous = false
             
+            let resumed = OSAllocatedUnfairLock(initialState: false)
             PHImageManager.default().requestImage(
                 for: asset,
                 targetSize: PHImageManagerMaximumSize,
                 contentMode: .default,
                 options: options
-            ) { image, _ in
+            ) { image, info in
+                if (info?[PHImageResultIsDegradedKey] as? Bool) == true {
+                    return
+                }
+                let shouldResume = resumed.withLock { state -> Bool in
+                    if state { return false }
+                    state = true
+                    return true
+                }
+                guard shouldResume else { return }
+                
+                if (info?[PHImageCancelledKey] as? Bool) == true {
+                    continuation.resume(returning: nil)
+                    return
+                }
                 guard let cgImg = image?.cgImageBridge else {
                     continuation.resume(returning: nil)
                     return
@@ -282,4 +336,47 @@ public final class ApplePhotosSource: MosaicImageSource, @unchecked Sendable {
             }
         }
     }
+    
+    /// Synchronous high-quality fetch for export rendering (supports iCloud download without polluting L1 thumbnail cache).
+    public func loadExportImage(byIdentifier id: String, targetPixelSize: Int) -> CGImage? {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil)
+        guard let asset = assets.firstObject else { return nil }
+        
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .exact
+        options.isSynchronous = true
+        
+        var result: CGImage? = nil
+        PHImageManager.default().requestImage(
+            for: asset,
+            targetSize: CGSize(width: targetPixelSize, height: targetPixelSize),
+            contentMode: .aspectFill,
+            options: options
+        ) { image, _ in
+            result = image?.cgImageBridge
+        }
+        return result
+    }
+    
+    #if os(iOS)
+    @MainActor
+    public static func presentLimitedLibraryPicker(completion: (@MainActor @Sendable () -> Void)? = nil) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first,
+              let root = scene.keyWindow?.rootViewController ?? scene.windows.first?.rootViewController else {
+            return
+        }
+        var top = root
+        while let presented = top.presentedViewController {
+            top = presented
+        }
+        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: top) { _ in
+            Task { @MainActor in
+                completion?()
+            }
+        }
+    }
+    #endif
 }

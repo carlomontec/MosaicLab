@@ -8,6 +8,22 @@ public struct QuadtreeInfoView: View {
     }
     
     public var body: some View {
+        #if os(macOS)
+        infoContent
+            .padding(18)
+            .frame(width: 440)
+        #else
+        ScrollView {
+            infoContent
+                .padding(18)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+        }
+        #endif
+    }
+    
+    @ViewBuilder
+    private var infoContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Header
             HStack(spacing: 10) {
@@ -152,7 +168,5 @@ public struct QuadtreeInfoView: View {
                 }
             }
         }
-        .padding(18)
-        .frame(width: 440)
     }
 }

@@ -213,6 +213,10 @@ public struct SidebarView: View {
                                         QuadtreeInfoView {
                                             viewModel.showingQuadtreeInfo = false
                                         }
+                                        #if !os(macOS)
+                                        .presentationDetents([.medium, .large])
+                                        .presentationDragIndicator(.visible)
+                                        #endif
                                     }
                                     
                                     Spacer()
@@ -424,6 +428,10 @@ public struct SidebarView: View {
                                     EdgeMatchingInfoView {
                                         viewModel.showingEdgeMatchingInfo = false
                                     }
+                                    #if !os(macOS)
+                                    .presentationDetents([.medium, .large])
+                                    .presentationDragIndicator(.visible)
+                                    #endif
                                 }
                                 
                                 Spacer()
@@ -656,6 +664,25 @@ public struct SidebarView: View {
                                 }
                                 Spacer()
                             }
+                            
+                            #if os(iOS)
+                            if viewModel.photosAuthStatus == .limited {
+                                HStack {
+                                    Text("Limited Photos Access")
+                                        .font(.caption2)
+                                        .foregroundColor(.orange)
+                                    Spacer()
+                                    Button("Manage...") {
+                                        ApplePhotosSource.presentLimitedLibraryPicker {
+                                            viewModel.refreshPhotosAuthorization()
+                                        }
+                                    }
+                                    .font(.caption2)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                            }
+                            #endif
                         }
                     }
                 }
@@ -677,8 +704,13 @@ public struct SidebarView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "folder")
                                 .foregroundColor(.accentColor)
+                            #if os(macOS)
                             Text("Local Folders")
                                 .fontWeight(.medium)
+                            #else
+                            Text("Files Folders")
+                                .fontWeight(.medium)
+                            #endif
                         }
                     }
                     #if os(macOS)
@@ -690,10 +722,17 @@ public struct SidebarView: View {
                     
                     if viewModel.useLocalFolders {
                         if viewModel.sourceFolders.isEmpty {
+                            #if os(macOS)
                             Text("No folders added yet.\nDrag & drop folders here or click + Add Folder.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                                 .padding(.vertical, 4)
+                            #else
+                            Text("No folders added yet.\nTap + Add Folder to choose a folder from Files or iCloud Drive.")
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .padding(.vertical, 4)
+                            #endif
                         } else {
                             ForEach(viewModel.sourceFolders, id: \.self) { folder in
                                 HStack {
@@ -789,6 +828,22 @@ public struct SidebarView: View {
             handleDroppedSources(providers)
             return true
         }
+        #if !os(macOS)
+        .fileImporter(
+            isPresented: $viewModel.isFolderPickerPresented,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result, !urls.isEmpty {
+                viewModel.proposeLayoutChange(description: "Add Photo Folders") {
+                    viewModel.useLocalFolders = true
+                    for url in urls {
+                        viewModel.addSourceFolder(url)
+                    }
+                }
+            }
+        }
+        #endif
     }
     
     private func chooseSourceFolder() {

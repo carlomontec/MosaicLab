@@ -60,10 +60,16 @@ public final class MosaicViewModel: ObservableObject {
         #endif
     }
     
-    // Platform file picker presentation flags for iOS / iPadOS
+    // Platform file picker & sheet presentation flags for iOS / iPadOS
     @Published public var isFolderPickerPresented: Bool = false
     @Published public var isTargetFileImporterPresented: Bool = false
     @Published public var isProjectImporterPresented: Bool = false
+    @Published public var isProjectExporterPresented: Bool = false
+    @Published public var pendingProjectDocument: MosaicProjectFileDocument?
+    @Published public var pendingProjectDefaultFilename: String = "Mosaic"
+    @Published public var isControlsSheetPresented: Bool = false
+    private var pendingProjectTempURL: URL?
+    private var pendingSaveCompletion: ((Bool) -> Void)?
     
     // MARK: - Settings State
     private let sidebarModeKey = "mosaiclab_sidebar_mode"
@@ -186,6 +192,7 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var quadtreeSizeSummary: String = ""
     
     // MARK: - Image Sources State
+    #if os(macOS)
     @Published public var useApplePhotos: Bool = false {
         didSet {
             if useApplePhotos != oldValue {
@@ -208,6 +215,30 @@ public final class MosaicViewModel: ObservableObject {
             }
         }
     }
+    #else
+    @Published public var useApplePhotos: Bool = true {
+        didSet {
+            if useApplePhotos != oldValue {
+                if useApplePhotos && !isPhotosAuthorized {
+                    requestPhotosAccess()
+                } else {
+                    if useApplePhotos && applePhotosCandidateItems.isEmpty {
+                        loadApplePhotosCandidates()
+                    } else {
+                        recomputeCombinedCandidates()
+                    }
+                }
+            }
+        }
+    }
+    @Published public var useLocalFolders: Bool = false {
+        didSet {
+            if useLocalFolders != oldValue {
+                recomputeCombinedCandidates()
+            }
+        }
+    }
+    #endif
     
     @Published public var sourceFolders: [URL] = []
     @Published public var localCandidateItems: [MosaicCandidateItem] = []
@@ -240,7 +271,11 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var matchedTilesCount: Int = 0
     @Published public var totalTilesCount: Int = 0
     @Published public var averageScore: Float = 1.0
+    #if os(macOS)
     @Published public var statusMessage: String = "Drag an image to begin"
+    #else
+    @Published public var statusMessage: String = "Pick a target image to begin"
+    #endif
     
     // Canvas Redraw Trigger
     @Published public var canvasVersion: Int = 0
@@ -334,6 +369,7 @@ public final class MosaicViewModel: ObservableObject {
         performCacheMaintenance(status: "RAM cache cleared.") {
             SourceCandidateCache.shared.clearRAM()
             MosaicThumbnailCache.shared.clear()
+            ApplePhotosSource.shared.clearCache()
         }
     }
     
@@ -349,7 +385,18 @@ public final class MosaicViewModel: ObservableObject {
             SourceCandidateCache.shared.clearAll()
             MosaicThumbnailCache.shared.clear()
             MosaicThumbnailCache.shared.clearDisk()
+            ApplePhotosSource.shared.clearCache()
         }
+    }
+    
+    public func handleMemoryWarning() {
+        MosaicThumbnailCache.shared.clear()
+        ApplePhotosSource.shared.clearCache()
+        SourceCandidateCache.shared.clearRAM()
+        if !isRunning {
+            engine?.clearCandidateStore()
+        }
+        updateCacheStatistics()
     }
     
     // Canvas interaction state
@@ -370,7 +417,14 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var isExporting: Bool = false
     @Published public var exportProgress: Double = 0.0
     @Published public var exportErrorMessage: String?
+    @Published public var exportedTempFileURL: URL?
+    @Published public var isSavingToPhotos: Bool = false
+    @Published public var savedToPhotosSuccess: Bool = false
     private var exportTask: Task<Void, Never>?
+    #if os(iOS)
+    private var matchingBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var exportBackgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    #endif
     @Published public var isLoadingProject: Bool = false
     @Published public var loadingProjectName: String = ""
     @Published public var projectLoadingLogs: [String] = []
@@ -408,6 +462,11 @@ public final class MosaicViewModel: ObservableObject {
         }
         loadRecentProjects()
         updateCacheStatistics()
+        #if !os(macOS)
+        if useApplePhotos && isPhotosAuthorized {
+            loadApplePhotosCandidates()
+        }
+        #endif
     }
     
     // MARK: - Simple Mode Presets
@@ -572,6 +631,101 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     // MARK: - Target Image Handling
+    public nonisolated static func readSecurityScopedFileData(from url: URL) throws -> Data {
+        let accessed = SecurityScopedAccessManager.shared.startAccessing(url)
+        defer {
+            if accessed {
+                SecurityScopedAccessManager.shared.stopAccessing(url)
+            }
+        }
+        var coordError: NSError?
+        var readData: Data?
+        var readError: Error?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { coordinatedURL in
+            do {
+                readData = try Data(contentsOf: coordinatedURL)
+            } catch {
+                readError = error
+            }
+        }
+        if let err = readError ?? coordError {
+            throw err
+        }
+        return readData ?? Data()
+    }
+    
+    private nonisolated static func persistImportedImageData(
+        _ data: Data,
+        suggestedFilename: String,
+        subdirectory: String,
+        keepRecentCount: Int = 10
+    ) throws -> URL {
+        let fm = FileManager.default
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? fm.temporaryDirectory
+        let dir = appSupport.appendingPathComponent("MosaicLab/\(subdirectory)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        
+        let sanitized = suggestedFilename.replacingOccurrences(of: "/", with: "_")
+        let filename = "\(UUID().uuidString)_\(sanitized.isEmpty ? "image.jpg" : sanitized)"
+        let destURL = dir.appendingPathComponent(filename)
+        try data.write(to: destURL, options: .atomic)
+        
+        if let files = try? fm.contentsOfDirectory(
+            at: dir,
+            includingPropertiesForKeys: [.creationDateKey],
+            options: [.skipsHiddenFiles]
+        ), files.count > keepRecentCount {
+            let sorted = files.sorted { a, b in
+                let dA = (try? a.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                let dB = (try? b.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast
+                return dA > dB
+            }
+            for oldURL in sorted.dropFirst(keepRecentCount) {
+                try? fm.removeItem(at: oldURL)
+            }
+        }
+        return destURL
+    }
+    
+    public func setTargetImage(data: Data, suggestedFilename: String = "target.jpg") {
+        guard !isExporting else { return }
+        statusMessage = "Importing \(suggestedFilename)..."
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let savedURL = try Self.persistImportedImageData(
+                    data,
+                    suggestedFilename: suggestedFilename,
+                    subdirectory: "ImportedTargets"
+                )
+                await MainActor.run { [weak self] in
+                    self?.setTargetImage(from: savedURL)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.statusMessage = "Failed to import target image: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+    
+    public func importTargetImageFromFiles(_ url: URL) {
+        guard !isExporting else { return }
+        statusMessage = "Importing \(url.lastPathComponent)..."
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let data = try Self.readSecurityScopedFileData(from: url)
+                await MainActor.run { [weak self] in
+                    self?.setTargetImage(data: data, suggestedFilename: url.lastPathComponent)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.statusMessage = "Could not open image: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+    
     public func setTargetImage(from url: URL) {
         guard !isExporting else { return }
         SecurityScopedAccessManager.shared.startAccessing(url)
@@ -887,12 +1041,18 @@ public final class MosaicViewModel: ObservableObject {
         if url.scheme == "applephotos" {
             if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
                let idItem = comps.queryItems?.first(where: { $0.name == "id" })?.value {
-                return ApplePhotosSource.shared.cachedDisplayThumbnail(byIdentifier: idItem, maxPixelSize: 320)
+                return ApplePhotosSource.shared.cachedDisplayThumbnail(byIdentifier: idItem, maxPixelSize: 480)
             }
         } else if url.isFileURL {
             let opts: [CFString: Any] = [kCGImageSourceShouldCache: false]
             if let src = CGImageSourceCreateWithURL(url as CFURL, opts as CFDictionary) {
-                return CGImageSourceCreateImageAtIndex(src, 0, nil)
+                let thumbOpts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 480,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOpts as CFDictionary)
             }
         }
         return nil
@@ -902,6 +1062,45 @@ public final class MosaicViewModel: ObservableObject {
     public func imageForTile(_ tile: MosaicTile) -> NSImage? {
         guard let cgImg = cgImageForTile(tile) else { return nil }
         return NSImage(cgImage: cgImg, size: NSSize(width: cgImg.width, height: cgImg.height))
+    }
+    #endif
+    
+    #if os(iOS)
+    private func beginMatchingBackgroundTask() {
+        endMatchingBackgroundTask()
+        matchingBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "MosaicMatching") { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                if self.isRunning && !self.isPaused {
+                    self.pauseMatching()
+                }
+                self.endMatchingBackgroundTask()
+            }
+        }
+    }
+    
+    private func endMatchingBackgroundTask() {
+        if matchingBackgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(matchingBackgroundTaskID)
+            matchingBackgroundTaskID = .invalid
+        }
+    }
+    
+    private func beginExportBackgroundTask() {
+        endExportBackgroundTask()
+        exportBackgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "MosaicExport") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.cancelExport()
+                self?.endExportBackgroundTask()
+            }
+        }
+    }
+    
+    private func endExportBackgroundTask() {
+        if exportBackgroundTaskID != .invalid {
+            UIApplication.shared.endBackgroundTask(exportBackgroundTaskID)
+            exportBackgroundTaskID = .invalid
+        }
     }
     #endif
     
@@ -921,6 +1120,10 @@ public final class MosaicViewModel: ObservableObject {
 
         #if canImport(UserNotifications)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        #endif
+        
+        #if os(iOS)
+        beginMatchingBackgroundTask()
         #endif
 
         // A previous Stop leaves the engine cancelled; clear it or every batch is skipped.
@@ -1128,6 +1331,9 @@ public final class MosaicViewModel: ObservableObject {
 
             await MainActor.run { [weak self] in
                 guard let self = self else { return }
+                #if os(iOS)
+                self.endMatchingBackgroundTask()
+                #endif
                 // A newer run, New Project or Open Project has taken over: leave its state alone.
                 guard self.matchingRunID == runID else { return }
                 self.matchingTask = nil
@@ -1204,6 +1410,9 @@ public final class MosaicViewModel: ObservableObject {
         isRunning = false
         isPaused = false
         isStopping = false
+        #if os(iOS)
+        endMatchingBackgroundTask()
+        #endif
     }
     
     // MARK: - Canvas Preview Refresh
@@ -1276,6 +1485,30 @@ public final class MosaicViewModel: ObservableObject {
         }
     }
     
+    public func manuallySubstitute(tile: MosaicTile, imageData: Data, suggestedFilename: String = "tile.jpg") {
+        guard !isRunning else {
+            statusMessage = "Stop matching before substituting tiles."
+            return
+        }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let savedURL = try Self.persistImportedImageData(
+                    imageData,
+                    suggestedFilename: suggestedFilename,
+                    subdirectory: "ImportedTiles",
+                    keepRecentCount: 50
+                )
+                await MainActor.run { [weak self] in
+                    self?.manuallySubstitute(tile: tile, imageURL: savedURL)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    self?.statusMessage = "Could not load photo: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+    
     public func manuallySubstitute(tile: MosaicTile, imageURL: URL) {
         guard let engine = self.engine else { return }
         guard !isRunning else {
@@ -1309,6 +1542,10 @@ public final class MosaicViewModel: ObservableObject {
         self.exportProgress = 0.0
         self.statusMessage = "Exporting \(outputWidth)px mosaic (\(format.uppercased()))..."
         
+        #if os(iOS)
+        beginExportBackgroundTask()
+        #endif
+        
         let tilesCopy = engine.tiles
         let mosaicSizeCopy = engine.mosaicSize
         let stroke = self.exportIncludesOutlines ? Float(self.strokeWidth) : 0
@@ -1337,6 +1574,9 @@ public final class MosaicViewModel: ObservableObject {
                 )
                 await MainActor.run { [weak self] in
                     guard let self = self else { return }
+                    #if os(iOS)
+                    self.endExportBackgroundTask()
+                    #endif
                     self.isExporting = false
                     self.exportProgress = 1.0
                     self.exportTask = nil
@@ -1349,6 +1589,9 @@ public final class MosaicViewModel: ObservableObject {
                 try? FileManager.default.removeItem(at: destinationURL)
                 await MainActor.run { [weak self] in
                     guard let self = self else { return }
+                    #if os(iOS)
+                    self.endExportBackgroundTask()
+                    #endif
                     self.isExporting = false
                     self.exportProgress = 0.0
                     self.exportTask = nil
@@ -1357,6 +1600,9 @@ public final class MosaicViewModel: ObservableObject {
             } catch {
                 await MainActor.run { [weak self] in
                     guard let self = self else { return }
+                    #if os(iOS)
+                    self.endExportBackgroundTask()
+                    #endif
                     self.isExporting = false
                     self.exportProgress = 0.0
                     self.exportTask = nil
@@ -1370,6 +1616,158 @@ public final class MosaicViewModel: ObservableObject {
         exportTask?.cancel()
         statusMessage = "Cancelling export..."
     }
+    
+    #if !os(macOS)
+    public func renderExportToTempFile(outputWidth: Int, format: String, saveToPhotosWhenDone: Bool = false) {
+        guard !isExporting else {
+            statusMessage = "Export already in progress."
+            return
+        }
+        guard let engine = self.engine else { return }
+        
+        clearExportedTempFile()
+        savedToPhotosSuccess = false
+        exportErrorMessage = nil
+        
+        let stem = targetImageURL?.deletingPathExtension().lastPathComponent ?? "Mosaic"
+        let ext: String
+        switch format.uppercased() {
+        case "HEIC": ext = "heic"
+        case "AVIF": ext = "avif"
+        case "JPG", "JPEG": ext = "jpg"
+        default: ext = "png"
+        }
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("mosaiclab_rendered_\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let destURL = tempDir.appendingPathComponent("\(stem)_mosaic.\(ext)")
+        
+        isExporting = true
+        exportProgress = 0.0
+        statusMessage = "Rendering \(outputWidth)px mosaic (\(format.uppercased()))..."
+        
+        #if os(iOS)
+        beginExportBackgroundTask()
+        #endif
+        
+        let tilesCopy = engine.tiles
+        let mosaicSizeCopy = engine.mosaicSize
+        let stroke = self.exportIncludesOutlines ? Float(self.strokeWidth) : 0
+        let strokeCol = self.strokeColor
+        let isMono = (self.colorMetric == .monochrome)
+        let transfer = Float(self.colorTransferStrength)
+        
+        exportTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let renderer = MosaicRenderer()
+            do {
+                try renderer.render(
+                    tiles: tilesCopy,
+                    mosaicSize: mosaicSizeCopy,
+                    outputWidth: outputWidth,
+                    strokeWidth: stroke,
+                    strokeColor: strokeCol,
+                    colorTransferStrength: transfer,
+                    isMonochrome: isMono,
+                    outputURL: destURL,
+                    isCancelled: { Task.isCancelled },
+                    progress: { value in
+                        Task { @MainActor [weak self] in
+                            self?.exportProgress = value
+                        }
+                    }
+                )
+                await MainActor.run { [weak self] in
+                    guard let self = self else { return }
+                    #if os(iOS)
+                    self.endExportBackgroundTask()
+                    #endif
+                    self.isExporting = false
+                    self.exportProgress = 1.0
+                    self.exportTask = nil
+                    self.exportedTempFileURL = destURL
+                    self.statusMessage = "Render ready: \(destURL.lastPathComponent)"
+                    if saveToPhotosWhenDone {
+                        self.saveExportedFileToPhotos()
+                    }
+                }
+            } catch is CancellationError {
+                try? FileManager.default.removeItem(at: tempDir)
+                await MainActor.run { [weak self] in
+                    guard let self = self else { return }
+                    #if os(iOS)
+                    self.endExportBackgroundTask()
+                    #endif
+                    self.isExporting = false
+                    self.exportProgress = 0.0
+                    self.exportTask = nil
+                    self.statusMessage = "Export cancelled."
+                }
+            } catch {
+                try? FileManager.default.removeItem(at: tempDir)
+                await MainActor.run { [weak self] in
+                    guard let self = self else { return }
+                    #if os(iOS)
+                    self.endExportBackgroundTask()
+                    #endif
+                    self.isExporting = false
+                    self.exportProgress = 0.0
+                    self.exportTask = nil
+                    self.exportErrorMessage = error.localizedDescription
+                    self.statusMessage = "Export failed: \(error.localizedDescription)"
+                }
+            }
+        }
+    }
+    
+    public func saveExportedFileToPhotos() {
+        guard let url = exportedTempFileURL else { return }
+        isSavingToPhotos = true
+        exportErrorMessage = nil
+        
+        Task { @MainActor in
+            let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            guard status == .authorized || status == .limited else {
+                self.isSavingToPhotos = false
+                self.exportErrorMessage = "Photos add permission was denied. Enable Photos access in Settings."
+                return
+            }
+            
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    if PHAssetChangeRequest.creationRequestForAssetFromImage(atFileURL: url) == nil,
+                       let uiImg = UIImage(contentsOfFile: url.path) {
+                        PHAssetChangeRequest.creationRequestForAsset(from: uiImg)
+                    }
+                }
+                self.isSavingToPhotos = false
+                self.savedToPhotosSuccess = true
+                self.statusMessage = "Saved photomosaic to Photos."
+            } catch {
+                // Fallback for formats (such as AVIF) that Photos may not ingest directly by file URL
+                if let uiImg = UIImage(contentsOfFile: url.path) {
+                    do {
+                        try await PHPhotoLibrary.shared().performChanges {
+                            PHAssetChangeRequest.creationRequestForAsset(from: uiImg)
+                        }
+                        self.isSavingToPhotos = false
+                        self.savedToPhotosSuccess = true
+                        self.statusMessage = "Saved photomosaic to Photos."
+                        return
+                    } catch {}
+                }
+                self.isSavingToPhotos = false
+                self.exportErrorMessage = "Could not save to Photos: \(error.localizedDescription)"
+            }
+        }
+    }
+    
+    public func clearExportedTempFile() {
+        if let url = exportedTempFileURL {
+            try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+        }
+        exportedTempFileURL = nil
+        savedToPhotosSuccess = false
+    }
+    #endif
     
     // MARK: - CLI Run Config & Command Export
     public func buildRunConfig() -> MosaicRunConfig {
@@ -1659,9 +2057,8 @@ public final class MosaicViewModel: ObservableObject {
             SecurityScopedAccessManager.shared.stopAccessing(folder)
         }
         sourceFolders = []
-        foundImageURLs = []
-        heicCount = 0
-        formatBreakdownText = ""
+        localCandidateItems = []
+        recomputeCombinedCandidates()
         matchedTilesCount = 0
         totalTilesCount = 0
         currentProjectURL = nil
@@ -1673,7 +2070,11 @@ public final class MosaicViewModel: ObservableObject {
         panOffset = .zero
         dragBaseOffset = .zero
         canvasVersion += 1
+        #if os(macOS)
         statusMessage = "New project. Drag a picture to begin."
+        #else
+        statusMessage = "New project. Pick a target image to begin."
+        #endif
     }
     
     public func saveProject(completion: ((Bool) -> Void)? = nil) {
@@ -1688,14 +2089,36 @@ public final class MosaicViewModel: ObservableObject {
             return
         }
         if let currentURL = currentProjectURL {
-            saveProject(to: currentURL, completion: completion)
-        } else {
             #if os(macOS)
-            saveProjectAsPrompt(completion: completion)
+            saveProject(to: currentURL, completion: completion)
             #else
-            completion?(false)
+            let accessed = SecurityScopedAccessManager.shared.startAccessing(currentURL)
+            if FileManager.default.isWritableFile(atPath: currentURL.path) {
+                saveProject(to: currentURL, completion: completion)
+            } else {
+                if accessed {
+                    SecurityScopedAccessManager.shared.stopAccessing(currentURL)
+                }
+                saveProjectAsPrompt(completion: completion)
+            }
             #endif
+        } else {
+            saveProjectAsPrompt(completion: completion)
         }
+    }
+    
+    private func cleanProjectBaseName() -> String {
+        var cleanName = currentProjectURL?.deletingPathExtension().lastPathComponent
+            ?? targetImageURL?.deletingPathExtension().lastPathComponent
+            ?? "Mosaic"
+        while cleanName.lowercased().hasSuffix(".mosaiclab") || cleanName.lowercased().hasSuffix(".macosaix") {
+            if cleanName.lowercased().hasSuffix(".mosaiclab") {
+                cleanName = String(cleanName.dropLast(10))
+            } else if cleanName.lowercased().hasSuffix(".macosaix") {
+                cleanName = String(cleanName.dropLast(9))
+            }
+        }
+        return cleanName.isEmpty ? "Mosaic" : cleanName
     }
     
     #if os(macOS)
@@ -1713,15 +2136,7 @@ public final class MosaicViewModel: ObservableObject {
         
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
-        var cleanName = currentProjectURL?.deletingPathExtension().lastPathComponent ?? targetImageURL?.deletingPathExtension().lastPathComponent ?? "Mosaic"
-        while cleanName.lowercased().hasSuffix(".mosaiclab") || cleanName.lowercased().hasSuffix(".macosaix") {
-            if cleanName.lowercased().hasSuffix(".mosaiclab") {
-                cleanName = String(cleanName.dropLast(10))
-            } else if cleanName.lowercased().hasSuffix(".macosaix") {
-                cleanName = String(cleanName.dropLast(9))
-            }
-        }
-        panel.nameFieldStringValue = cleanName
+        panel.nameFieldStringValue = cleanProjectBaseName()
         var types = [UTType]()
         if let mosaiclabType = UTType(filenameExtension: "mosaiclab") {
             types.append(mosaiclabType)
@@ -1752,11 +2167,90 @@ public final class MosaicViewModel: ObservableObject {
     }
     #else
     public func saveProjectAsPrompt(completion: ((Bool) -> Void)? = nil) {
-        completion?(false)
+        guard !isExporting, !isLoadingProject else {
+            statusMessage = "Cannot save while export or loading is in progress."
+            completion?(false)
+            return
+        }
+        guard targetCGImage != nil else {
+            statusMessage = "Cannot save project: No target image loaded."
+            completion?(false)
+            return
+        }
+        
+        let baseName = cleanProjectBaseName()
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("mosaiclab_export_\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let tempArchiveURL = tempDir.appendingPathComponent("\(baseName).mosaiclab")
+        
+        statusMessage = "Packaging project archive..."
+        pendingSaveCompletion = completion
+        
+        buildAndWriteProjectArchive(to: tempArchiveURL, updateCurrentProjectState: false) { [weak self] success in
+            guard let self = self else { return }
+            if success {
+                self.pendingProjectTempURL = tempArchiveURL
+                self.pendingProjectDocument = MosaicProjectFileDocument(archiveURL: tempArchiveURL)
+                self.pendingProjectDefaultFilename = baseName
+                self.isControlsSheetPresented = false
+                self.isProjectExporterPresented = true
+            } else {
+                try? FileManager.default.removeItem(at: tempDir)
+                let cb = self.pendingSaveCompletion
+                self.pendingSaveCompletion = nil
+                cb?(false)
+            }
+        }
+    }
+    
+    public func handleProjectExporterResult(_ result: Result<URL, Error>) {
+        if let tempURL = pendingProjectTempURL {
+            try? FileManager.default.removeItem(at: tempURL.deletingLastPathComponent())
+        }
+        pendingProjectTempURL = nil
+        pendingProjectDocument = nil
+        let cb = pendingSaveCompletion
+        pendingSaveCompletion = nil
+        
+        switch result {
+        case .success(let url):
+            SecurityScopedAccessManager.shared.startAccessing(url)
+            self.currentProjectURL = url
+            self.hasDiscardedMatchesFromSavedFile = false
+            self.showingOverwriteSavedWarning = false
+            self.hasUnsavedChanges = false
+            self.recordRecentProject(url)
+            self.statusMessage = "Project saved: \(url.lastPathComponent)"
+            cb?(true)
+        case .failure(let error):
+            self.statusMessage = "Failed to save project: \(error.localizedDescription)"
+            cb?(false)
+        }
+    }
+    
+    public func handleProjectExporterDismissed() {
+        // When the user cancels .fileExporter, SwiftUI sets isPresented = false without calling onCompletion.
+        guard pendingSaveCompletion != nil || pendingProjectTempURL != nil else { return }
+        if let tempURL = pendingProjectTempURL {
+            try? FileManager.default.removeItem(at: tempURL.deletingLastPathComponent())
+        }
+        pendingProjectTempURL = nil
+        pendingProjectDocument = nil
+        let cb = pendingSaveCompletion
+        pendingSaveCompletion = nil
+        cb?(false)
     }
     #endif
     
     public func saveProject(to destinationURL: URL, completion: ((Bool) -> Void)? = nil) {
+        buildAndWriteProjectArchive(to: destinationURL, updateCurrentProjectState: true, completion: completion)
+    }
+    
+    private func buildAndWriteProjectArchive(
+        to destinationURL: URL,
+        updateCurrentProjectState: Bool,
+        completion: ((Bool) -> Void)? = nil
+    ) {
         guard !isExporting else {
             statusMessage = "Cannot save while export is in progress."
             completion?(false)
@@ -1878,12 +2372,14 @@ public final class MosaicViewModel: ObservableObject {
                 )
                 await MainActor.run { [weak self] in
                     guard let self = self else { return }
-                    self.currentProjectURL = destinationURL
-                    self.hasDiscardedMatchesFromSavedFile = false
-                    self.showingOverwriteSavedWarning = false
-                    self.hasUnsavedChanges = false
-                    self.recordRecentProject(destinationURL)
-                    self.statusMessage = "Project saved: \(destinationURL.lastPathComponent)"
+                    if updateCurrentProjectState {
+                        self.currentProjectURL = destinationURL
+                        self.hasDiscardedMatchesFromSavedFile = false
+                        self.showingOverwriteSavedWarning = false
+                        self.hasUnsavedChanges = false
+                        self.recordRecentProject(destinationURL)
+                        self.statusMessage = "Project saved: \(destinationURL.lastPathComponent)"
+                    }
                     completion?(true)
                 }
             } catch {
@@ -1954,7 +2450,36 @@ public final class MosaicViewModel: ObservableObject {
                 await MainActor.run { [weak self] in
                     self?.appendLoadingLog("Reading project bundle...", progress: 0.15)
                 }
-                let bundle = try MosaicProjectManager.shared.loadProjectBundle(from: effectiveProjectURL)
+                let localArchiveURL: URL
+                var tempCopyDir: URL?
+                #if os(macOS)
+                localArchiveURL = effectiveProjectURL
+                #else
+                let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("mosaiclab_open_\(UUID().uuidString)", isDirectory: true)
+                try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+                let tmpFile = tmpDir.appendingPathComponent(effectiveProjectURL.lastPathComponent)
+                var coordError: NSError?
+                var copyError: Error?
+                NSFileCoordinator().coordinate(readingItemAt: effectiveProjectURL, options: [], error: &coordError) { coordinatedURL in
+                    do {
+                        try FileManager.default.copyItem(at: coordinatedURL, to: tmpFile)
+                    } catch {
+                        copyError = error
+                    }
+                }
+                if let err = copyError ?? coordError {
+                    try? FileManager.default.removeItem(at: tmpDir)
+                    throw err
+                }
+                localArchiveURL = tmpFile
+                tempCopyDir = tmpDir
+                #endif
+                defer {
+                    if let dir = tempCopyDir {
+                        try? FileManager.default.removeItem(at: dir)
+                    }
+                }
+                let bundle = try MosaicProjectManager.shared.loadProjectBundle(from: localArchiveURL)
                 let project = bundle.project
                 
                 await MainActor.run { [weak self] in

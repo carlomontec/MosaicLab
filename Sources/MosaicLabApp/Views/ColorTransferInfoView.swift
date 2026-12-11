@@ -8,6 +8,22 @@ public struct ColorTransferInfoView: View {
     }
     
     public var body: some View {
+        #if os(macOS)
+        infoContent
+            .padding(18)
+            .frame(width: 440)
+        #else
+        ScrollView {
+            infoContent
+                .padding(18)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+        }
+        #endif
+    }
+    
+    @ViewBuilder
+    private var infoContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Header
             HStack(spacing: 10) {
@@ -60,7 +76,7 @@ public struct ColorTransferInfoView: View {
                 Label("Why OKLab Space?", systemImage: "chart.xyaxis.line")
                     .font(.subheadline)
                     .fontWeight(.semibold)
-                Text("Classical Reinhard transfer operates in Ruderman ℓαβ. MacOSaiX Remake uses the modern **OKLab** perceptual space (2020), which cleanly decorrelates lightness from chroma. This keeps internal photo contrast, edges, and deep shadows razor-sharp while naturally adjusting hue and saturation.")
+                Text("Classical Reinhard transfer operates in Ruderman ℓαβ. MosaicLab uses the modern **OKLab** perceptual space (2020), which cleanly decorrelates lightness from chroma. This keeps internal photo contrast, edges, and deep shadows razor-sharp while naturally adjusting hue and saturation.")
                     .font(.callout)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -125,7 +141,5 @@ public struct ColorTransferInfoView: View {
                 }
             }
         }
-        .padding(18)
-        .frame(width: 440)
     }
 }

@@ -8,6 +8,22 @@ public struct EdgeMatchingInfoView: View {
     }
     
     public var body: some View {
+        #if os(macOS)
+        infoContent
+            .padding(18)
+            .frame(width: 440)
+        #else
+        ScrollView {
+            infoContent
+                .padding(18)
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+        }
+        #endif
+    }
+    
+    @ViewBuilder
+    private var infoContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             // Header
             HStack(spacing: 10) {
@@ -81,7 +97,7 @@ public struct EdgeMatchingInfoView: View {
                         Text("• 0%:")
                             .font(.caption)
                             .fontWeight(.bold)
-                        Text("Standard color-only matching (classic MacOSaiX).")
+                        Text("Standard color-only matching (classic photomosaic).")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -129,7 +145,5 @@ public struct EdgeMatchingInfoView: View {
                 }
             }
         }
-        .padding(18)
-        .frame(width: 440)
     }
 }

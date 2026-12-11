@@ -1,5 +1,7 @@
 import Foundation
+import CoreGraphics
 import Darwin
+import os
 
 public struct MemoryEstimate {
     public let physicalMemoryBytes: UInt64
@@ -29,6 +31,13 @@ public final class MemoryChecker {
     public static func getSystemMemoryInfo() -> (physical: UInt64, available: UInt64) {
         let physical = ProcessInfo.processInfo.physicalMemory
         
+        #if os(iOS)
+        let procAvail = os_proc_available_memory()
+        if procAvail > 0 {
+            return (physical, UInt64(procAvail))
+        }
+        #endif
+        
         var stats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
         let hostPort = mach_host_self()
@@ -49,6 +58,22 @@ public final class MemoryChecker {
         
         // Fallback: estimate available as 50% of physical
         return (physical, physical / 2)
+    }
+    
+    public static func maxSafeExportWidth(for mosaicSize: CGSize) -> Int {
+        guard mosaicSize.width > 0, mosaicSize.height > 0 else { return 6000 }
+        #if os(iOS)
+        let (physical, available) = getSystemMemoryInfo()
+        let workingReserve: Int64 = 64 * 1024 * 1024
+        let budgetBytes = max(Int64(96 * 1024 * 1024), Int64(Double(available) * 0.60) - workingReserve)
+        let maxPixels = Double(budgetBytes) / 8.0
+        let aspect = Double(mosaicSize.height) / Double(mosaicSize.width)
+        let rawMaxWidth = Int(sqrt(maxPixels / max(0.1, aspect)))
+        let hardCap = (physical / (1024 * 1024 * 1024)) >= 6 ? 8192 : 4800
+        return max(1200, min(hardCap, rawMaxWidth))
+        #else
+        return 16384
+        #endif
     }
     
     public static func estimate(

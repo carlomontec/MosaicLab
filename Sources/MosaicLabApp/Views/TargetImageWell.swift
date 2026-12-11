@@ -1,11 +1,16 @@
 import SwiftUI
 #if os(macOS)
 import AppKit
+#else
+import PhotosUI
 #endif
 import UniformTypeIdentifiers
 
 public struct TargetImageWell: View {
     @EnvironmentObject private var viewModel: MosaicViewModel
+    #if !os(macOS)
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    #endif
     
     public init() {}
     
@@ -50,19 +55,44 @@ public struct TargetImageWell: View {
                         .font(.system(size: 28))
                         .foregroundColor(.accentColor)
                     
+                    #if os(macOS)
                     Text("Drop target image here")
                         .font(.callout)
                         .fontWeight(.medium)
+                    #else
+                    Text("Select a target photo")
+                        .font(.callout)
+                        .fontWeight(.medium)
+                    #endif
                     
                     Text("Supports HEIC, AVIF, JPEG, PNG, WebP, TIFF")
                         .font(.caption2)
                         .foregroundColor(.secondary)
                     
+                    #if os(macOS)
                     Button("Choose Picture...") {
                         selectTargetImage()
                     }
                     .controlSize(.small)
                     .padding(.top, 2)
+                    #else
+                    HStack(spacing: 8) {
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            Label("Photos", systemImage: "photo.on.rectangle")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        
+                        Button {
+                            viewModel.isTargetFileImporterPresented = true
+                        } label: {
+                            Label("Files", systemImage: "folder")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 2)
+                    #endif
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 120)
@@ -96,6 +126,33 @@ public struct TargetImageWell: View {
             }
             return true
         }
+        #if !os(macOS)
+        .onChange(of: selectedPhotoItem) { newItem in
+            guard let item = newItem else { return }
+            selectedPhotoItem = nil
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    let ext = item.supportedContentTypes.first?.preferredFilenameExtension ?? "jpg"
+                    await MainActor.run {
+                        viewModel.proposeLayoutChange(description: "New Target Photo") {
+                            viewModel.setTargetImage(data: data, suggestedFilename: "target.\(ext)")
+                        }
+                    }
+                }
+            }
+        }
+        .fileImporter(
+            isPresented: $viewModel.isTargetFileImporterPresented,
+            allowedContentTypes: [.image],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.proposeLayoutChange(description: "New Target Image (\(url.lastPathComponent))") {
+                    viewModel.importTargetImageFromFiles(url)
+                }
+            }
+        }
+        #endif
     }
     
     private func selectTargetImage() {
