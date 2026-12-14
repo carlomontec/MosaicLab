@@ -65,16 +65,24 @@ That's it. From now on MosaicLab opens like any other app.
 
 ### 5. Make your first mosaic
 
+MosaicLab opens in **Simple** mode by default with tuned Adaptive Quadtree settings—you can switch to **Advanced** at the top of the sidebar anytime for full control.
+
 1. **Choose a picture:** drag a photo onto the left panel, or click **Choose Picture…**. This is the image the mosaic will recreate.
 2. **Add your photos:** tick **Apple Photos** to use your library, or click **+ Add Folder…** to use a folder of pictures. More photos (a few hundred or more) give better results.
-3. Click **▶ Start** in the toolbar and watch the mosaic fill in.
-4. Click **Export…** to save a full-resolution image.
+3. **Pick a style (optional):** choose a Detail Level (`Coarse`, `Balanced`, `Fine`), `Color` or `Black & White`, and Tile Outlines (`Off`, `Dark`, `White`).
+4. Click **▶ Start** in the toolbar and watch the mosaic fill in.
+5. Click **Export…** (`⌘E`) to save a full-resolution image.
 
 The [User Manual](MANUAL.md) explains every setting if you want to fine-tune.
 
 ---
 
 ## Core Algorithms & Features
+
+<p align="center">
+  <img src="docs/screenshot_advanced.png" alt="MosaicLab Advanced Mode" width="850"><br>
+  <sub><em>Advanced mode exposes every quadtree, matching, and color-transfer control.</em></sub>
+</p>
 
 ### 🔲 Adaptive Multi-Resolution Quadtree Tiling
 Instead of restricting the canvas to a uniform grid, MosaicLab can recursively subdivide regions based on local image complexity:
@@ -101,9 +109,10 @@ To preserve the visual flow of lines, strokes, and contours:
 - **Adaptive Multi-Scale Quadtrees (`quadtree`)**: Dynamic multi-resolution hierarchical subdivision driven by Julia extrema range, RGB Chebyshev divergence, or summed-area table variance, with strict 2:1 neighbor balancing.
 
 ### ⚡ Native Performance & Media Pipeline
-- **Modern Apple Stack**: Built with Swift, CoreGraphics, ImageIO, and PhotoKit targeting macOS and iPadOS/iOS.
+- **Modern Apple Stack**: Built with Swift, CoreGraphics, ImageIO, and PhotoKit targeting macOS (with iOS/iPadOS support in progress).
+- **SIMD16 Planar Matcher & Multi-Threaded Solver**: Evaluates 16 pixels per vector instruction over cache-aligned planar buffers across CPU cores, with Jensen lower-bound pruning.
+- **Two-Tier Descriptor Cache**: Retains 16×16 photo descriptors in RAM and persistent SQLite (`~/Library/Caches`) so layout tweaks and re-runs match in milliseconds without re-decoding source files.
 - **Hardware-Accelerated Codecs**: Direct decoding for AVIF, HEIC/HEIF (with hardware EXIF rotation), WebP, JPEG, PNG, TIFF, and BMP.
-- **Multi-Threaded Solver**: Parallel candidate matching across CPU cores using Swift Concurrency (`TaskGroup`).
 - **Memory Safety Guard**: Pre-flight RAM verification bounds working memory to safely handle ultra-high-resolution 12,000+ pixel exports.
 - **Source Pooling**: Simultaneously pool photos from Apple Photos albums and local file directories.
 
@@ -144,14 +153,21 @@ The executable is located at `.build/release/mosaiclab-cli`.
 ```bash
 .build/release/mosaiclab-cli \
   --target "~/Pictures/Sample.heic" \
-  --sources "~/Pictures/Photos" \
+  --sources "~/Pictures/2025" \
+  --sources "~/Pictures/2026" \
   --shape quadtree \
-  --quadtree-algo whole \
+  --quadtree-algo adaptive \
   --quadtree-depth 4 \
   --quadtree-thresh 0.15 \
   --quadtree-min-tile 8 \
   --color-transfer 0.30 \
   --output "~/Desktop/mosaic.png"
+```
+
+You can also run from a TOML config file (exportable directly from the GUI via **File → Export CLI Config (.toml)...** or **Copy CLI Command** `⌘⇧C`), overriding individual flags as needed:
+
+```bash
+.build/release/mosaiclab-cli --config run.toml --edge-weight 0.50 --output out.heic
 ```
 
 *For complete flag descriptions and parameter recipes, see the [User Manual](MANUAL.md).*
