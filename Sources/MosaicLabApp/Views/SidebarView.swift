@@ -476,7 +476,7 @@ public struct SidebarView: View {
             }
             .padding()
         }
-        .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+        .disabled(viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
     }
     
     @ViewBuilder
@@ -784,7 +784,7 @@ public struct SidebarView: View {
     }
     
     private func chooseSourceFolder() {
-        guard !viewModel.isExporting, !viewModel.isLoadingProject else { return }
+        guard !viewModel.isExporting, !viewModel.isLoadingProject, !viewModel.isSavingProject else { return }
         #if os(macOS)
         let panel = NSOpenPanel()
         panel.canChooseFiles = false
@@ -807,7 +807,7 @@ public struct SidebarView: View {
     }
     
     private func handleDroppedSources(_ providers: [NSItemProvider]) {
-        guard !viewModel.isExporting, !viewModel.isLoadingProject else { return }
+        guard !viewModel.isExporting, !viewModel.isLoadingProject, !viewModel.isSavingProject else { return }
         for provider in providers {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
                 guard let fileURL = url else { return }

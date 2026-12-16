@@ -133,13 +133,13 @@ struct MosaicLabApp: App {
                     viewModel.requestNewProject()
                 }
                 .keyboardShortcut("n", modifiers: [.command])
-                .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled(viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 
                 Button("Open Project...") {
                     viewModel.requestOpenProjectPrompt()
                 }
                 .keyboardShortcut("o", modifiers: [.command])
-                .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled(viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 
                 Menu("Open Recent") {
                     if viewModel.recentProjectURLs.isEmpty {
@@ -150,7 +150,7 @@ struct MosaicLabApp: App {
                             Button(url.lastPathComponent) {
                                 viewModel.requestOpenProject(from: url)
                             }
-                            .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+                            .disabled(viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                         }
                         Divider()
                         Button("Clear Menu") {
@@ -165,13 +165,13 @@ struct MosaicLabApp: App {
                     viewModel.saveProject()
                 }
                 .keyboardShortcut("s", modifiers: [.command])
-                .disabled(viewModel.targetCGImage == nil || viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled(viewModel.targetCGImage == nil || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 
                 Button("Save Project As...") {
                     viewModel.saveProjectAsPrompt()
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(viewModel.targetCGImage == nil || viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled(viewModel.targetCGImage == nil || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 
                 Divider()
                 
@@ -179,7 +179,7 @@ struct MosaicLabApp: App {
                     viewModel.isExportSheetPresented = true
                 }
                 .keyboardShortcut("e", modifiers: [.command])
-                .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 
                 Divider()
                 

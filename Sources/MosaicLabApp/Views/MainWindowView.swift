@@ -36,7 +36,7 @@ public struct MainWindowView: View {
                     Image(systemName: "folder")
                 }
                 .help("Open Project (⌘O)")
-                .disabled(viewModel.isExporting)
+                .disabled(viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 
                 // Save Project
                 Button(action: {
@@ -45,7 +45,7 @@ public struct MainWindowView: View {
                     Image(systemName: "square.and.arrow.down")
                 }
                 .help("Save Project (⌘S)")
-                .disabled(viewModel.targetCGImage == nil || viewModel.isExporting)
+                .disabled(viewModel.targetCGImage == nil || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 
                 // About Button
                 Button(action: {
@@ -54,15 +54,18 @@ public struct MainWindowView: View {
                     Image(systemName: "info.circle")
                 }
                 .help("About MosaicLab")
-                .disabled(viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled(viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
             }
             
             ToolbarItem(placement: .principal) {
                 // Centered Status & Progress indicator
                 HStack(spacing: 8) {
-                    if (viewModel.isRunning && !viewModel.isPaused) || viewModel.isExporting || viewModel.isLoadingProject {
+                    if (viewModel.isRunning && !viewModel.isPaused) || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject {
                         ProgressView()
                             .controlSize(.small)
+                    } else if viewModel.recentlySavedProject {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.green)
                     }
                     Text(viewModel.statusMessage)
                         .font(.callout)
@@ -87,7 +90,7 @@ public struct MainWindowView: View {
                 }) {
                     Label("Export...", systemImage: "square.and.arrow.up")
                 }
-                .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled(!viewModel.hasCompletedTiles || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 .keyboardShortcut("e", modifiers: [.command])
                 
                 // Play / Pause matching (Top Right Corner)
@@ -99,7 +102,7 @@ public struct MainWindowView: View {
                         systemImage: viewModel.isRunning ? (viewModel.isPaused ? "play.fill" : "pause.fill") : "play.fill"
                     )
                 }
-                .disabled((!viewModel.canStart && !viewModel.isRunning) || viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
+                .disabled((!viewModel.canStart && !viewModel.isRunning) || viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 .keyboardShortcut("r", modifiers: [.command])
 
                 if viewModel.isRunning {
@@ -109,7 +112,7 @@ public struct MainWindowView: View {
                         Label(viewModel.isStopping ? "Stopping..." : "Stop", systemImage: "stop.fill")
                     }
                     .keyboardShortcut(".", modifiers: [.command])
-                    .disabled(viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject)
+                    .disabled(viewModel.isStopping || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject)
                 }
             }
         }
@@ -221,10 +224,60 @@ public struct MainWindowView: View {
                 }
                 .transition(.opacity)
                 .allowsHitTesting(true)
+            } else if viewModel.isSavingProject {
+                ZStack {
+                    Color.black.opacity(0.35)
+                        .ignoresSafeArea()
+                    
+                    VStack(spacing: 14) {
+                        HStack(spacing: 12) {
+                            ProgressView()
+                                .controlSize(.regular)
+                            
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Saving \(viewModel.savingProjectName)...")
+                                    .font(.headline)
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                Text("Please wait until the project finishes saving")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                        }
+                        
+                        ProgressView(value: viewModel.projectSavingProgress, total: 1.0)
+                            .progressViewStyle(.linear)
+                        
+                        HStack {
+                            Text(viewModel.projectSavingDetail)
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer()
+                            Text("\(Int(viewModel.projectSavingProgress * 100))%")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .padding(24)
+                    .frame(maxWidth: 400)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color.platformWindowBackground)
+                            .shadow(color: Color.black.opacity(0.25), radius: 14, y: 6)
+                    )
+                }
+                .transition(.opacity)
+                .allowsHitTesting(true)
             }
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.isExporting)
         .animation(.easeInOut(duration: 0.2), value: viewModel.isLoadingProject)
+        .animation(.easeInOut(duration: 0.2), value: viewModel.isSavingProject)
         .sheet(isPresented: $viewModel.isExportSheetPresented) {
             ExportSheetView()
                 .environmentObject(viewModel)

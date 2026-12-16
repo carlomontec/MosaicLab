@@ -202,6 +202,17 @@ public struct ProjectBundle: Sendable {
     }
 }
 
+/// Progress update emitted while saving a `.mosaiclab` project archive.
+public struct ProjectSaveProgress: Sendable {
+    public let fraction: Double
+    public let status: String
+
+    public init(fraction: Double, status: String) {
+        self.fraction = min(max(fraction, 0.0), 1.0)
+        self.status = status
+    }
+}
+
 /// Thread-safe manager for saving and loading zipped .mosaiclab project files.
 public final class MosaicProjectManager: @unchecked Sendable {
     public static let shared = MosaicProjectManager()
@@ -214,7 +225,8 @@ public final class MosaicProjectManager: @unchecked Sendable {
         targetImage: CGImage? = nil,
         previewImage: CGImage? = nil,
         thumbnails: [String: CGImage] = [:],
-        to destinationURL: URL
+        to destinationURL: URL,
+        onProgress: (@Sendable (ProjectSaveProgress) -> Void)? = nil
     ) throws {
         let fileManager = FileManager.default
         let tempDir = fileManager.temporaryDirectory.appendingPathComponent("mosaiclab_save_\(UUID().uuidString)")
@@ -222,6 +234,7 @@ public final class MosaicProjectManager: @unchecked Sendable {
         defer { try? fileManager.removeItem(at: tempDir) }
         
         // 1. Write mosaic.json
+        onProgress?(ProjectSaveProgress(fraction: 0.02, status: "Writing project metadata..."))
         let jsonURL = tempDir.appendingPathComponent("mosaic.json")
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -231,6 +244,7 @@ public final class MosaicProjectManager: @unchecked Sendable {
         
         // 2. Write QuickLook previews for native macOS Finder Spacebar support
         if let preview = previewImage {
+            onProgress?(ProjectSaveProgress(fraction: 0.06, status: "Writing QuickLook preview..."))
             let qlDir = tempDir.appendingPathComponent("QuickLook")
             try? fileManager.createDirectory(at: qlDir, withIntermediateDirectories: true)
             
@@ -242,19 +256,37 @@ public final class MosaicProjectManager: @unchecked Sendable {
         
         // 3. Write target image if provided (ensures standalone portability via native HEIC)
         if let target = targetImage {
+            onProgress?(ProjectSaveProgress(fraction: 0.10, status: "Embedding target image..."))
             let targetDir = tempDir.appendingPathComponent("Target")
             try? fileManager.createDirectory(at: targetDir, withIntermediateDirectories: true)
             _ = Self.writeCGImage(target, to: targetDir.appendingPathComponent("target.heic"), as: "public.heic" as CFString, quality: 0.85)
         }
         
-        // 4. Write constituent tile thumbnails (256px Retina HEIC)
+        // 4. Write constituent tile thumbnails (256px Retina HEIC) in parallel across CPU cores
         if !thumbnails.isEmpty {
             let thumbsDir = tempDir.appendingPathComponent("Thumbnails")
             try? fileManager.createDirectory(at: thumbsDir, withIntermediateDirectories: true)
-            for (filename, thumbImg) in thumbnails {
+            let thumbEntries = Array(thumbnails)
+            let total = thumbEntries.count
+            let step = max(1, total / 60)
+            let lock = NSLock()
+            var completed = 0
+            onProgress?(ProjectSaveProgress(fraction: 0.15, status: "Encoding tile thumbnails (0/\(total))..."))
+            DispatchQueue.concurrentPerform(iterations: total) { idx in
+                let (filename, thumbImg) = thumbEntries[idx]
                 let thumbURL = thumbsDir.appendingPathComponent(filename)
                 let uti: CFString = filename.hasSuffix(".heic") ? ("public.heic" as CFString) : (UTType.jpeg.identifier as CFString)
                 _ = Self.writeCGImage(thumbImg, to: thumbURL, as: uti, quality: 0.80)
+                
+                lock.lock()
+                completed += 1
+                let done = completed
+                let shouldReport = (done == total) || (done % step == 0)
+                if shouldReport {
+                    let frac = 0.15 + 0.60 * (Double(done) / Double(total))
+                    onProgress?(ProjectSaveProgress(fraction: frac, status: "Encoding tile thumbnails (\(done)/\(total))..."))
+                }
+                lock.unlock()
             }
         }
         
@@ -264,7 +296,25 @@ public final class MosaicProjectManager: @unchecked Sendable {
         }
         
         // 6. Compress folder into .mosaiclab archive using pure-Swift cross-platform ZIPFoundation
-        try fileManager.zipItem(at: tempDir, to: destinationURL, shouldKeepParent: false)
+        onProgress?(ProjectSaveProgress(fraction: 0.75, status: "Packaging project archive (0%)..."))
+        let zipProgress = Progress()
+        let zipLock = NSLock()
+        var lastReportedPct = -1
+        let observation: NSKeyValueObservation? = onProgress != nil ? zipProgress.observe(\.fractionCompleted, options: [.new]) { progress, _ in
+            let pct = min(max(progress.fractionCompleted, 0.0), 1.0)
+            let intPct = Int(pct * 100)
+            zipLock.lock()
+            let shouldReport = intPct > lastReportedPct
+            if shouldReport { lastReportedPct = intPct }
+            zipLock.unlock()
+            if shouldReport {
+                onProgress?(ProjectSaveProgress(fraction: 0.75 + 0.23 * pct, status: "Packaging project archive (\(intPct)%)..."))
+            }
+        } : nil
+        defer { observation?.invalidate() }
+        
+        try fileManager.zipItem(at: tempDir, to: destinationURL, shouldKeepParent: false, progress: zipProgress)
+        onProgress?(ProjectSaveProgress(fraction: 1.0, status: "Project saved."))
     }
     
     /// Convenience overload for saving without extra assets.

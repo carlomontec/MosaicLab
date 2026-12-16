@@ -375,6 +375,12 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var loadingProjectName: String = ""
     @Published public var projectLoadingLogs: [String] = []
     @Published public var projectLoadingProgress: Double = 0.0
+    @Published public var isSavingProject: Bool = false
+    @Published public var savingProjectName: String = ""
+    @Published public var projectSavingProgress: Double = 0.0
+    @Published public var projectSavingDetail: String = ""
+    @Published public var recentlySavedProject: Bool = false
+    private var saveConfirmationTask: Task<Void, Never>?
     
     private var matchingTask: Task<Void, Never>?
     /// Incremented for every run (and whenever a run is abandoned) so a finishing task can tell
@@ -573,7 +579,7 @@ public final class MosaicViewModel: ObservableObject {
     
     // MARK: - Target Image Handling
     public func setTargetImage(from url: URL) {
-        guard !isExporting else { return }
+        guard !isExporting, !isSavingProject else { return }
         SecurityScopedAccessManager.shared.startAccessing(url)
         self.statusMessage = "Loading \(url.lastPathComponent)..."
         
@@ -635,7 +641,7 @@ public final class MosaicViewModel: ObservableObject {
     
     // MARK: - Tile Preparation
     public func prepareTiles() {
-        guard !isExporting, !isLoadingProject, let cgImg = targetCGImage else { return }
+        guard !isExporting, !isLoadingProject, !isSavingProject, let cgImg = targetCGImage else { return }
         
         tilePrepTask?.cancel()
         self.tileExcludedIdentifiers.removeAll()
@@ -1571,11 +1577,27 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     // MARK: - Project Save & Open (.macosaix)
-    @Published public var currentProjectURL: URL?
+    @Published public var currentProjectURL: URL? {
+        didSet {
+            updateWindowTitle()
+        }
+    }
+    
+    public func updateWindowTitle() {
+        #if os(macOS)
+        let title = currentProjectURL?.lastPathComponent ?? "MosaicLab"
+        for window in NSApplication.shared.windows {
+            if window is NSPanel { continue }
+            if window.title == "Settings" { continue }
+            window.title = title
+            window.representedURL = currentProjectURL
+        }
+        #endif
+    }
     
     public func requestNewProject() {
-        guard !isExporting else {
-            statusMessage = "Cannot create new project while export is in progress."
+        guard !isExporting, !isSavingProject else {
+            statusMessage = "Cannot create new project while an operation is in progress."
             return
         }
         if hasUnsavedChanges && matchedTilesCount > 0 {
@@ -1589,7 +1611,7 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     public func requestOpenProjectPrompt() {
-        guard !isExporting, !isLoadingProject else {
+        guard !isExporting, !isLoadingProject, !isSavingProject else {
             statusMessage = "Cannot open project while an operation is in progress."
             return
         }
@@ -1604,7 +1626,7 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     public func requestOpenProject(from url: URL) {
-        guard !isExporting, !isLoadingProject else {
+        guard !isExporting, !isLoadingProject, !isSavingProject else {
             statusMessage = "Cannot open project while an operation is in progress."
             return
         }
@@ -1643,8 +1665,8 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     public func newProject() {
-        guard !isExporting else {
-            statusMessage = "Cannot create new project while export is in progress."
+        guard !isExporting, !isSavingProject else {
+            statusMessage = "Cannot create new project while an operation is in progress."
             return
         }
         abandonMatching()
@@ -1665,6 +1687,8 @@ public final class MosaicViewModel: ObservableObject {
         matchedTilesCount = 0
         totalTilesCount = 0
         currentProjectURL = nil
+        saveConfirmationTask?.cancel()
+        recentlySavedProject = false
         hasDiscardedMatchesFromSavedFile = false
         showingOverwriteSavedWarning = false
         showingLayoutChangeWarning = false
@@ -1677,8 +1701,8 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     public func saveProject(completion: ((Bool) -> Void)? = nil) {
-        guard !isExporting, !isLoadingProject else {
-            statusMessage = "Cannot save while export or loading is in progress."
+        guard !isExporting, !isLoadingProject, !isSavingProject else {
+            statusMessage = "Cannot save while another operation is in progress."
             completion?(false)
             return
         }
@@ -1700,8 +1724,8 @@ public final class MosaicViewModel: ObservableObject {
     
     #if os(macOS)
     public func saveProjectAsPrompt(completion: ((Bool) -> Void)? = nil) {
-        guard !isExporting, !isLoadingProject else {
-            statusMessage = "Cannot save while export or loading is in progress."
+        guard !isExporting, !isLoadingProject, !isSavingProject else {
+            statusMessage = "Cannot save while another operation is in progress."
             completion?(false)
             return
         }
@@ -1753,8 +1777,8 @@ public final class MosaicViewModel: ObservableObject {
     #endif
     
     public func saveProject(to destinationURL: URL, completion: ((Bool) -> Void)? = nil) {
-        guard !isExporting else {
-            statusMessage = "Cannot save while export is in progress."
+        guard !isExporting, !isLoadingProject, !isSavingProject else {
+            statusMessage = "Cannot save while another operation is in progress."
             completion?(false)
             return
         }
@@ -1763,6 +1787,14 @@ public final class MosaicViewModel: ObservableObject {
             completion?(false)
             return
         }
+        
+        saveConfirmationTask?.cancel()
+        recentlySavedProject = false
+        isSavingProject = true
+        savingProjectName = destinationURL.lastPathComponent
+        projectSavingProgress = 0.0
+        projectSavingDetail = "Preparing project data..."
+        statusMessage = "Saving \(destinationURL.lastPathComponent)..."
         
         let shapeStr: String
         switch shapeType {
@@ -1798,93 +1830,161 @@ public final class MosaicViewModel: ObservableObject {
             quadtreeMinTileDim: quadtreeMinTileDim
         )
         
-        var uniqueThumbnails: [String: CGImage] = [:]
-        var pathToThumbFile: [String: String] = [:]
-        var thumbCounter = 0
-        
-        var tileRecords: [MosaicLabProject.TileMatchRecord] = []
-        tileRecords.reserveCapacity(engine.tiles.count)
-        for (idx, tile) in engine.tiles.enumerated() {
-            var thumbFilename: String? = nil
-            var savedPath: String? = nil
-            if let imageURL = tile.bestImageURL {
-                let path = imageURL.isFileURL ? imageURL.path : imageURL.absoluteString
-                savedPath = path
-                if let existing = pathToThumbFile[path] {
-                    thumbFilename = existing
-                } else {
-                    let fn = String(format: "thumb_%05d.heic", thumbCounter)
-                    thumbCounter += 1
-                    if let thumb = MosaicThumbnailCache.shared.thumbnail(for: imageURL, maxPixelSize: 256) {
-                        uniqueThumbnails[fn] = thumb
-                        pathToThumbFile[path] = fn
-                        thumbFilename = fn
-                    }
-                }
-            }
-            tileRecords.append(
-                MosaicLabProject.TileMatchRecord(
-                    index: idx,
-                    imagePath: savedPath,
-                    score: tile.bestScore,
-                    thumbnailFile: thumbFilename
-                )
-            )
+        let tilesForPreview = engine.tiles
+        let tileSnapshots: [(index: Int, imageURL: URL?, score: Float)] = engine.tiles.enumerated().map {
+            ($0.offset, $0.element.bestImageURL, $0.element.bestScore)
         }
-        
         let mosaicSize = CGSize(
             width: targetCGImage?.width ?? 1280,
             height: targetCGImage?.height ?? 960
         )
-        let preview = MosaicRenderer().renderToImage(
-            tiles: engine.tiles,
-            mosaicSize: mosaicSize,
-            outputWidth: min(Int(mosaicSize.width), 1280),
-            strokeWidth: Float(strokeWidth),
-            strokeColor: strokeColor,
-            colorTransferStrength: Float(colorTransferStrength),
-            isMonochrome: (colorMetric == .monochrome)
-        )
+        let strokeW = Float(strokeWidth)
+        let strokeCol = strokeColor
+        let colorTransfer = Float(colorTransferStrength)
+        let isMono = (colorMetric == .monochrome)
         let targetForEmbedding = targetCGImage
-        
-        let targetBookmark = SecurityScopedAccessManager.shared.createBookmark(for: targetURL, readOnly: true)
-        let folderBookmarks = sourceFolders.compactMap {
-            SecurityScopedAccessManager.shared.createBookmark(for: $0, readOnly: true)
-        }
-        
-        let project = MosaicLabProject(
-            version: "3.0.0",
-            createdAt: Date(),
-            targetImagePath: targetURL.path,
-            targetImageBookmark: targetBookmark,
-            sourceFolders: sourceFolders.map { $0.path },
-            sourceFolderBookmarks: folderBookmarks.isEmpty ? nil : folderBookmarks,
-            settings: settings,
-            tiles: tileRecords
-        )
+        let foldersSnapshot = sourceFolders
+        let fileName = destinationURL.lastPathComponent
         
         Task.detached(priority: .userInitiated) { [weak self] in
+            // Phase A (0.00 -> 0.30): Collect unique tile thumbnails off the main thread
+            var uniquePathsOrder: [String] = []
+            var pathToURL: [String: URL] = [:]
+            for snap in tileSnapshots {
+                if let imageURL = snap.imageURL {
+                    let path = imageURL.isFileURL ? imageURL.path : imageURL.absoluteString
+                    if pathToURL[path] == nil {
+                        pathToURL[path] = imageURL
+                        uniquePathsOrder.append(path)
+                    }
+                }
+            }
+            
+            var uniqueThumbnails: [String: CGImage] = [:]
+            var pathToThumbFile: [String: String] = [:]
+            let totalUnique = uniquePathsOrder.count
+            let thumbStep = max(1, totalUnique / 40)
+            
+            for (i, path) in uniquePathsOrder.enumerated() {
+                if let imageURL = pathToURL[path],
+                   let thumb = MosaicThumbnailCache.shared.thumbnail(for: imageURL, maxPixelSize: 256) {
+                    let fn = String(format: "thumb_%05d.heic", pathToThumbFile.count)
+                    uniqueThumbnails[fn] = thumb
+                    pathToThumbFile[path] = fn
+                }
+                let done = i + 1
+                if done == totalUnique || done % thumbStep == 0 {
+                    let frac = 0.02 + 0.28 * (Double(done) / Double(max(1, totalUnique)))
+                    await MainActor.run { [weak self] in
+                        guard let self = self else { return }
+                        self.projectSavingProgress = frac
+                        self.projectSavingDetail = "Collecting tile thumbnails (\(done)/\(totalUnique))..."
+                        self.statusMessage = "Saving \(fileName) (\(Int(frac * 100))%)..."
+                    }
+                }
+            }
+            
+            var tileRecords: [MosaicLabProject.TileMatchRecord] = []
+            tileRecords.reserveCapacity(tileSnapshots.count)
+            for snap in tileSnapshots {
+                var savedPath: String? = nil
+                var thumbFilename: String? = nil
+                if let imageURL = snap.imageURL {
+                    let path = imageURL.isFileURL ? imageURL.path : imageURL.absoluteString
+                    savedPath = path
+                    thumbFilename = pathToThumbFile[path]
+                }
+                tileRecords.append(
+                    MosaicLabProject.TileMatchRecord(
+                        index: snap.index,
+                        imagePath: savedPath,
+                        score: snap.score,
+                        thumbnailFile: thumbFilename
+                    )
+                )
+            }
+            
+            // Phase B (0.30 -> 0.40): Render QuickLook preview & create security-scoped bookmarks
+            await MainActor.run { [weak self] in
+                guard let self = self else { return }
+                self.projectSavingProgress = 0.32
+                self.projectSavingDetail = "Rendering QuickLook preview..."
+                self.statusMessage = "Saving \(fileName) (32%)..."
+            }
+            
+            let preview = MosaicRenderer().renderToImage(
+                tiles: tilesForPreview,
+                mosaicSize: mosaicSize,
+                outputWidth: min(Int(mosaicSize.width), 1280),
+                strokeWidth: strokeW,
+                strokeColor: strokeCol,
+                colorTransferStrength: colorTransfer,
+                isMonochrome: isMono
+            )
+            
+            let targetBookmark = SecurityScopedAccessManager.shared.createBookmark(for: targetURL, readOnly: true)
+            let folderBookmarks = foldersSnapshot.compactMap {
+                SecurityScopedAccessManager.shared.createBookmark(for: $0, readOnly: true)
+            }
+            
+            let project = MosaicLabProject(
+                version: "3.0.0",
+                createdAt: Date(),
+                targetImagePath: targetURL.path,
+                targetImageBookmark: targetBookmark,
+                sourceFolders: foldersSnapshot.map { $0.path },
+                sourceFolderBookmarks: folderBookmarks.isEmpty ? nil : folderBookmarks,
+                settings: settings,
+                tiles: tileRecords
+            )
+            
+            // Phase C (0.40 -> 1.00): Encode assets & write .mosaiclab archive
             do {
                 try MosaicProjectManager.shared.saveProject(
                     project,
                     targetImage: targetForEmbedding,
                     previewImage: preview,
                     thumbnails: uniqueThumbnails,
-                    to: destinationURL
+                    to: destinationURL,
+                    onProgress: { [weak self] progress in
+                        let overall = 0.40 + 0.60 * progress.fraction
+                        Task { @MainActor [weak self] in
+                            guard let self = self, self.isSavingProject else { return }
+                            self.projectSavingProgress = overall
+                            self.projectSavingDetail = progress.status
+                            self.statusMessage = "Saving \(fileName) (\(Int(overall * 100))%)..."
+                        }
+                    }
                 )
                 await MainActor.run { [weak self] in
                     guard let self = self else { return }
+                    self.isSavingProject = false
+                    self.savingProjectName = ""
+                    self.projectSavingProgress = 0.0
+                    self.projectSavingDetail = ""
                     self.currentProjectURL = destinationURL
                     self.hasDiscardedMatchesFromSavedFile = false
                     self.showingOverwriteSavedWarning = false
                     self.hasUnsavedChanges = false
                     self.recordRecentProject(destinationURL)
                     self.statusMessage = "Project saved: \(destinationURL.lastPathComponent)"
+                    self.recentlySavedProject = true
+                    self.saveConfirmationTask?.cancel()
+                    self.saveConfirmationTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        self?.recentlySavedProject = false
+                    }
                     completion?(true)
                 }
             } catch {
                 await MainActor.run { [weak self] in
-                    self?.statusMessage = "Failed to save project: \(error.localizedDescription)"
+                    guard let self = self else { return }
+                    self.isSavingProject = false
+                    self.savingProjectName = ""
+                    self.projectSavingProgress = 0.0
+                    self.projectSavingDetail = ""
+                    self.statusMessage = "Failed to save project: \(error.localizedDescription)"
                     completion?(false)
                 }
             }
@@ -1892,7 +1992,7 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     public func openProjectPrompt() {
-        guard !isExporting, !isLoadingProject else {
+        guard !isExporting, !isLoadingProject, !isSavingProject else {
             statusMessage = "Cannot open project while an operation is in progress."
             return
         }

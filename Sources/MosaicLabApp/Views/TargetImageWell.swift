@@ -44,6 +44,7 @@ public struct TargetImageWell: View {
                 Text(viewModel.targetResolutionText)
                     .font(.caption2)
                     .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
             } else {
                 VStack(spacing: 6) {
                     Image(systemName: "photo.badge.plus")
@@ -79,6 +80,7 @@ public struct TargetImageWell: View {
                 )
             }
         }
+        .frame(maxWidth: .infinity)
         .onDrop(of: [.fileURL], isTargeted: $viewModel.isTargetDropTargeted) { providers in
             guard let provider = providers.first else { return false }
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
