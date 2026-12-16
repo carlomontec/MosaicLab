@@ -379,6 +379,8 @@ public final class MosaicViewModel: ObservableObject {
     @Published public var savingProjectName: String = ""
     @Published public var projectSavingProgress: Double = 0.0
     @Published public var projectSavingDetail: String = ""
+    @Published public var recentlySavedProject: Bool = false
+    private var saveConfirmationTask: Task<Void, Never>?
     
     private var matchingTask: Task<Void, Never>?
     /// Incremented for every run (and whenever a run is abandoned) so a finishing task can tell
@@ -1575,7 +1577,23 @@ public final class MosaicViewModel: ObservableObject {
     }
     
     // MARK: - Project Save & Open (.macosaix)
-    @Published public var currentProjectURL: URL?
+    @Published public var currentProjectURL: URL? {
+        didSet {
+            updateWindowTitle()
+        }
+    }
+    
+    public func updateWindowTitle() {
+        #if os(macOS)
+        let title = currentProjectURL?.lastPathComponent ?? "MosaicLab"
+        for window in NSApplication.shared.windows {
+            if window is NSPanel { continue }
+            if window.title == "Settings" { continue }
+            window.title = title
+            window.representedURL = currentProjectURL
+        }
+        #endif
+    }
     
     public func requestNewProject() {
         guard !isExporting, !isSavingProject else {
@@ -1669,6 +1687,8 @@ public final class MosaicViewModel: ObservableObject {
         matchedTilesCount = 0
         totalTilesCount = 0
         currentProjectURL = nil
+        saveConfirmationTask?.cancel()
+        recentlySavedProject = false
         hasDiscardedMatchesFromSavedFile = false
         showingOverwriteSavedWarning = false
         showingLayoutChangeWarning = false
@@ -1768,6 +1788,8 @@ public final class MosaicViewModel: ObservableObject {
             return
         }
         
+        saveConfirmationTask?.cancel()
+        recentlySavedProject = false
         isSavingProject = true
         savingProjectName = destinationURL.lastPathComponent
         projectSavingProgress = 0.0
@@ -1946,6 +1968,13 @@ public final class MosaicViewModel: ObservableObject {
                     self.hasUnsavedChanges = false
                     self.recordRecentProject(destinationURL)
                     self.statusMessage = "Project saved: \(destinationURL.lastPathComponent)"
+                    self.recentlySavedProject = true
+                    self.saveConfirmationTask?.cancel()
+                    self.saveConfirmationTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        self?.recentlySavedProject = false
+                    }
                     completion?(true)
                 }
             } catch {

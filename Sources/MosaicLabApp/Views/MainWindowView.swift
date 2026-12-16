@@ -63,6 +63,9 @@ public struct MainWindowView: View {
                     if (viewModel.isRunning && !viewModel.isPaused) || viewModel.isExporting || viewModel.isLoadingProject || viewModel.isSavingProject {
                         ProgressView()
                             .controlSize(.small)
+                    } else if viewModel.recentlySavedProject {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(.green)
                     }
                     Text(viewModel.statusMessage)
                         .font(.callout)
